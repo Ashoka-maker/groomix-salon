@@ -2,6 +2,7 @@ import { z } from "zod";
 import { NextResponse } from "next/server";
 import { getSupabaseConfig } from "@/lib/supabase/config";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { isWithinSalonHours } from "@/lib/salon-hours";
 
 const appointmentRequest = z.object({
   fullName: z.string().trim().min(2).max(120),
@@ -25,8 +26,9 @@ export async function GET() {
   });
   const { data, error } = await supabase
     .from("services")
-    .select("name, slug, description, price_paise, duration_minutes")
+    .select("name, slug, description, price_paise, duration_minutes, category")
     .eq("active", true)
+    .eq("price_approved", true)
     .order("display_order");
 
   if (error) {
@@ -59,12 +61,30 @@ export async function POST(request: Request) {
   }
   const contactPhone = parsed.data.phone || null;
   const contactEmail = parsed.data.email?.trim().toLowerCase() || null;
+  const startsAt = new Date(parsed.data.startsAt);
+  const { data: service, error: serviceError } = await supabase
+    .from("services")
+    .select("duration_minutes")
+    .eq("slug", parsed.data.serviceSlug)
+    .eq("active", true)
+    .eq("price_approved", true)
+    .maybeSingle();
+  if (serviceError) {
+    console.error("Could not validate booking service:", serviceError.code, serviceError.message);
+    return NextResponse.json({ error: "The service menu could not be verified. Please try again." }, { status: 503 });
+  }
+  if (!service) {
+    return NextResponse.json({ error: "This service is unavailable or its price is awaiting salon approval." }, { status: 400 });
+  }
+  if (!isWithinSalonHours(startsAt, service.duration_minutes)) {
+    return NextResponse.json({ error: "Choose Wednesday to Monday, between 6:00 AM and 9:00 PM India time. Tuesday is closed; the service must finish by 9:00 PM." }, { status: 400 });
+  }
   const { data, error } = await supabase.rpc("request_appointment", {
     p_full_name: parsed.data.fullName,
     p_phone: contactPhone,
     p_email: contactEmail,
     p_service_slug: parsed.data.serviceSlug,
-    p_starts_at: parsed.data.startsAt,
+    p_starts_at: startsAt.toISOString(),
     p_contact_consent: parsed.data.contactConsent
   });
 
@@ -72,12 +92,15 @@ export async function POST(request: Request) {
     console.error("Appointment request failed:", error.code, error.message);
     const unavailable = error.code === "23P01";
     const forbidden = error.code === "42501";
+    const invalid = error.code === "22023";
     const schemaMissing = error.code === "PGRST202" || error.code === "42883" || error.code === "PGRST205";
     return NextResponse.json(
       { error: unavailable
         ? "That time is unavailable or this contact already has an overlapping request. Please choose another time."
         : forbidden
           ? "This account cannot make that booking. Sign in with an active customer account or book as a guest."
+        : invalid
+          ? error.message
         : schemaMissing
           ? "Online booking is not ready. Apply the required Supabase migrations and try again."
           : "We couldn't place that request. Please try another time or call the salon." },

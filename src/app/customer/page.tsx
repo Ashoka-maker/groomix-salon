@@ -3,6 +3,7 @@ import Link from "next/link";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { SignOutButton } from "@/components/sign-out-button";
 import { BrandLogo } from "@/components/brand-logo";
+import { CancelAppointmentButton, CustomerFeedbackForm } from "@/components/customer-appointment-controls";
 
 export const dynamic = "force-dynamic";
 
@@ -45,6 +46,16 @@ export default async function CustomerDashboard() {
     .maybeSingle();
   if (customerError) return <AccountUnavailable message="Your customer record could not be loaded. Contact the salon." />;
 
+  const { data: offers, error: offersError } = customer
+    ? await supabase
+      .from("coupons")
+      .select("code, description, reward_type, reward_value, minimum_bill_paise, expires_at")
+      .eq("active", true)
+      .lte("starts_at", new Date().toISOString())
+      .order("expires_at", { ascending: true })
+      .limit(10)
+    : { data: [], error: null };
+
   const { data: appointments, error: appointmentsError } = customer
     ? await supabase
       .from("appointments")
@@ -57,6 +68,15 @@ export default async function CustomerDashboard() {
     new Date(appointment.starts_at).getTime() >= Date.now() &&
     !["cancelled", "rejected", "completed", "no_show"].includes(appointment.status)
   ).sort((a, b) => a.starts_at.localeCompare(b.starts_at));
+  const appointmentIds = (appointments ?? []).map((appointment) => appointment.id);
+  const { data: submittedFeedback, error: feedbackError } = customer && appointmentIds.length
+    ? await supabase
+      .from("feedback")
+      .select("appointment_id")
+      .eq("customer_id", customer.id)
+      .in("appointment_id", appointmentIds)
+    : { data: [], error: null };
+  const feedbackAppointmentIds = new Set((submittedFeedback ?? []).map((item) => item.appointment_id));
 
   return <main className="min-h-screen bg-[#f3f1ec] text-[#191917]">
     <header className="flex items-center justify-between border-b border-black/10 bg-white px-5 py-5 sm:px-10"><BrandLogo tone="light" className="h-[44px] w-[205px]" /><div className="flex items-center gap-5"><Link href="/" className="hidden text-[10px] uppercase tracking-[.13em] text-[#77746c] sm:block"><ArrowLeft size={13} className="mr-2 inline" /> Home</Link><SignOutButton /></div></header>
@@ -67,12 +87,20 @@ export default async function CustomerDashboard() {
         <article className="bg-[#171715] p-6 text-white sm:col-span-2"><p className="eyebrow">Next appointment</p>{appointmentsError ? <p role="alert" className="mt-4 text-sm text-red-200">Appointment history could not be loaded. Refresh and try again.</p> : upcoming[0] ? <div className="mt-4 flex flex-wrap items-end justify-between gap-5"><div><h2 className="serif text-3xl">{upcoming[0].appointment_items.map((item) => item.service_name).join(", ") || "Salon appointment"}</h2><p className="mt-3 text-xs text-white/60"><CalendarDays size={13} className="mr-2 inline" /> {formatDate(upcoming[0].starts_at)}</p></div><span className="border border-[#c6a66a]/50 px-3 py-2 text-[9px] uppercase tracking-widest text-[#d3b77f]">{upcoming[0].status.replace("_", " ")}</span></div> : <p className="mt-4 text-sm text-white/60">No upcoming appointments. Find your next chair when you&apos;re ready.</p>}</article>
         <article className="border border-black/10 bg-white p-6"><Gift className="text-[#ab8c55]" size={17} /><p className="serif mt-4 text-4xl">{customer?.loyalty_balance ?? "—"}</p><p className="mt-1 text-[10px] text-[#79776f]">Current loyalty balance</p><p className="mt-4 text-[9px] leading-4 text-[#89877f]">Points can be redeemed when loyalty rewards are enabled by the salon.</p></article>
       </section>
+      <section className="mt-7 border border-black/10 bg-white">
+        <div className="border-b border-black/10 p-5"><p className="eyebrow">Salon offers</p><h2 className="serif mt-2 text-2xl">A little something for your next visit</h2></div>
+        {offersError ? <p role="alert" className="p-5 text-xs text-red-700">Current offers could not be loaded.</p>
+          : offers?.length ? <div className="grid gap-3 p-5 sm:grid-cols-2">{offers.map((offer) => <article key={offer.code} className="border border-[#c9a96e]/35 bg-[#faf9f6] p-4"><p className="text-[9px] uppercase tracking-widest text-[#987844]">{offer.code}</p><p className="serif mt-2 text-xl">{offer.description || "Salon offer"}</p><p className="mt-2 text-[10px] text-[#77746c]">{offer.reward_type === "percentage" ? `${offer.reward_value}% off` : offer.reward_type === "fixed" ? `₹${offer.reward_value} off` : "Eligible service reward"}{offer.minimum_bill_paise ? ` · Minimum bill ₹${Math.round(offer.minimum_bill_paise / 100)}` : ""}{offer.expires_at ? ` · Expires ${new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeZone: "Asia/Kolkata" }).format(new Date(offer.expires_at))}` : ""}</p><p className="mt-2 text-[9px] text-[#89877f]">Ask the salon to confirm eligibility. Online redemption is not enabled.</p></article>)}</div>
+          : <p className="p-5 text-xs text-[#77746c]">No active offers are available right now. Check back before your next visit.</p>}
+      </section>
       <section className="mt-7 border border-black/10 bg-white"><div className="border-b border-black/10 p-5"><p className="eyebrow">Your visit history</p><h2 className="serif mt-2 text-2xl">Appointments</h2></div>
         {appointmentsError ? <div role="alert" className="p-6 text-sm text-red-700">Appointment history could not be loaded. Please refresh the page.</div>
           : appointments?.length ? <div className="divide-y divide-black/5">{appointments.map((appointment) => {
             const items = appointment.appointment_items ?? [];
             const total = items.reduce((sum, item) => sum + item.unit_price_paise, 0);
-            return <div key={appointment.id} className="flex flex-wrap items-center justify-between gap-4 px-5 py-5"><div><p className="text-xs font-medium">{items.map((item) => item.service_name).join(", ") || "Salon appointment"}</p><p className="mt-1 text-[10px] text-[#89877f]">{formatDate(appointment.starts_at)}</p></div><div className="text-right"><p className="text-xs">{formatInr(total)}</p><p className="mt-1 text-[9px] capitalize text-[#987844]">{appointment.status.replace("_", " ")}</p></div></div>;
+            const isUpcoming = new Date(appointment.starts_at).getTime() > Date.now();
+            const canCancel = isUpcoming && ["requested", "confirmed"].includes(appointment.status);
+            return <div key={appointment.id} className="flex flex-wrap items-center justify-between gap-4 px-5 py-5"><div className="min-w-[220px] flex-1"><p className="text-xs font-medium">{items.map((item) => item.service_name).join(", ") || "Salon appointment"}</p><p className="mt-1 text-[10px] text-[#89877f]">{formatDate(appointment.starts_at)}</p>{appointment.status === "completed" && (feedbackError ? <p className="mt-2 text-[9px] text-red-700">Feedback status is unavailable; reload before submitting.</p> : feedbackAppointmentIds.has(appointment.id) ? <p className="mt-2 text-[9px] text-green-700">Feedback received · private to the salon</p> : <CustomerFeedbackForm appointmentId={appointment.id} />)}</div><div className="flex items-center gap-4"><div className="text-right"><p className="text-xs">{formatInr(total)}</p><p className="mt-1 text-[9px] capitalize text-[#987844]">{appointment.status.replace("_", " ")}</p></div>{canCancel && <CancelAppointmentButton appointmentId={appointment.id} />}</div></div>;
           })}</div> : <p className="px-5 py-12 text-center text-sm text-[#79776f]">No appointments are linked to your account yet.</p>}
       </section>
       {!customer && <p className="mt-5 text-center text-xs text-[#79776f]">Your verified email does not yet have a salon customer record. Contact the salon to link your previous visits.</p>}
