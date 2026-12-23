@@ -11,8 +11,6 @@ const appointmentRequest = z.object({
   serviceSlug: z.string().regex(/^[a-z0-9-]{2,80}$/),
   startsAt: z.string().datetime({ offset: true }),
   contactConsent: z.literal(true)
-}).refine((value) => Boolean(value.phone || value.email), {
-  message: "Provide at least one contact method."
 });
 
 export async function GET() {
@@ -29,6 +27,7 @@ export async function GET() {
     .select("name, slug, description, price_paise, duration_minutes, category")
     .eq("active", true)
     .eq("price_approved", true)
+    .gt("price_paise", 0)
     .order("display_order");
 
   if (error) {
@@ -39,6 +38,9 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  if (request.headers.get("origin") !== new URL(request.url).origin) {
+    return NextResponse.json({ error: "Request origin could not be verified." }, { status: 403 });
+  }
   let body: unknown;
   try {
     body = await request.json();
@@ -59,15 +61,41 @@ export async function POST(request: Request) {
   if (!supabase) {
     return NextResponse.json({ error: "Online booking is unavailable until Supabase is configured." }, { status: 503 });
   }
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) {
+    return NextResponse.json({ error: "Sign in with your customer account before requesting an appointment." }, { status: 401 });
+  }
+  const { data: profile, error: profileError } = await supabase
+    .from("profiles")
+    .select("role, active")
+    .eq("id", user.id)
+    .maybeSingle();
+  if (profileError) {
+    console.error("Could not verify appointment customer access:", profileError.code, profileError.message);
+    return NextResponse.json({ error: "Your customer account could not be verified. Please try again." }, { status: 503 });
+  }
+  if (!profile?.active || profile.role !== "customer") {
+    return NextResponse.json({ error: "Only an active customer account can request an appointment." }, { status: 403 });
+  }
+  if (!user.email || !user.email_confirmed_at) {
+    return NextResponse.json({ error: "Verify your email address before requesting an appointment." }, { status: 403 });
+  }
+  if (parsed.data.email && parsed.data.email.toLowerCase() !== user.email.toLowerCase()) {
+    return NextResponse.json({ error: "Use the verified email address on your signed-in customer account." }, { status: 400 });
+  }
   const contactPhone = parsed.data.phone || null;
-  const contactEmail = parsed.data.email?.trim().toLowerCase() || null;
+  const contactEmail = user.email.trim().toLowerCase();
   const startsAt = new Date(parsed.data.startsAt);
+  if (startsAt <= new Date()) {
+    return NextResponse.json({ error: "Choose an appointment time in the future." }, { status: 400 });
+  }
   const { data: service, error: serviceError } = await supabase
     .from("services")
     .select("duration_minutes")
     .eq("slug", parsed.data.serviceSlug)
     .eq("active", true)
     .eq("price_approved", true)
+    .gt("price_paise", 0)
     .maybeSingle();
   if (serviceError) {
     console.error("Could not validate booking service:", serviceError.code, serviceError.message);
@@ -98,7 +126,7 @@ export async function POST(request: Request) {
       { error: unavailable
         ? "That time is unavailable or this contact already has an overlapping request. Please choose another time."
         : forbidden
-          ? "This account cannot make that booking. Sign in with an active customer account or book as a guest."
+          ? "This account cannot make that booking. Sign in with an active customer account."
         : invalid
           ? error.message
         : schemaMissing
@@ -107,5 +135,9 @@ export async function POST(request: Request) {
       { status: unavailable ? 409 : forbidden ? 403 : schemaMissing ? 503 : 400 }
     );
   }
-  return NextResponse.json({ appointmentId: data, message: "Your appointment request is with the salon to confirm." }, { status: 201 });
+  return NextResponse.json({
+    appointmentId: data,
+    status: "requested",
+    message: "Your appointment request is with the salon to confirm."
+  }, { status: 201 });
 }

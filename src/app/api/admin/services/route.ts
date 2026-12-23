@@ -59,6 +59,10 @@ export async function POST(request: Request) {
   }
   const parsed = serviceSchema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: "Check the service fields and price format." }, { status: 400 });
+  if ((parsed.data.active && !parsed.data.priceApproved) ||
+      (parsed.data.priceApproved && parsed.data.priceRupees <= 0)) {
+    return NextResponse.json({ error: "Approve a positive price before activating this service." }, { status: 400 });
+  }
   const access = await getManager();
   if (!access.supabase) return NextResponse.json({ error: access.error }, { status: access.status });
 

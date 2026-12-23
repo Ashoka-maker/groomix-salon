@@ -131,7 +131,14 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
           : "This account is not a customer account. Use the salon team sign-in if you are staff.");
       }
 
-      router.replace(isAdmin ? "/admin" : "/customer");
+      const requestedNext = new URLSearchParams(window.location.search).get("next");
+      const safeNext = requestedNext &&
+        requestedNext.startsWith("/") &&
+        !requestedNext.startsWith("//") &&
+        new URL(requestedNext, window.location.origin).origin === window.location.origin
+        ? requestedNext
+        : null;
+      router.replace(isAdmin ? "/admin" : safeNext ?? "/customer");
       router.refresh();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Something went wrong. Please try again.");

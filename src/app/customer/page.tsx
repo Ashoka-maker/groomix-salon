@@ -23,6 +23,20 @@ function formatInr(paise: number) {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(paise / 100);
 }
 
+function appointmentStatusLabel(status: string) {
+  const labels: Record<string, string> = {
+    requested: "Pending owner confirmation",
+    confirmed: "Confirmed",
+    rejected: "Rejected",
+    cancelled: "Cancelled",
+    completed: "Completed",
+    checked_in: "Checked in",
+    in_service: "In service",
+    no_show: "No-show"
+  };
+  return labels[status] ?? status.replace("_", " ");
+}
+
 export default async function CustomerDashboard() {
   const supabase = await createSupabaseServerClient();
   if (!supabase) return <AccountUnavailable />;
@@ -84,7 +98,7 @@ export default async function CustomerDashboard() {
       <div className="mb-7 border border-green-200 bg-green-50 px-4 py-3 text-[11px] leading-5 text-green-800"><strong>LIVE CUSTOMER ACCOUNT</strong> — Your profile and appointments are read from Supabase. Payments and loyalty rewards are not enabled.</div>
       <p className="eyebrow">Good to have you back</p><h1 className="serif mt-3 text-5xl">Hello, {(customer?.full_name ?? profile.full_name).split(" ")[0]}.</h1><p className="mt-2 text-sm text-[#79776f]">Signed in as {user.email}. {customer?.phone ? `Contact number: +91 ${customer.phone}.` : "Add a contact number when booking if you prefer phone contact."}</p>
       <section className="mt-8 grid gap-4 sm:grid-cols-3">
-        <article className="bg-[#171715] p-6 text-white sm:col-span-2"><p className="eyebrow">Next appointment</p>{appointmentsError ? <p role="alert" className="mt-4 text-sm text-red-200">Appointment history could not be loaded. Refresh and try again.</p> : upcoming[0] ? <div className="mt-4 flex flex-wrap items-end justify-between gap-5"><div><h2 className="serif text-3xl">{upcoming[0].appointment_items.map((item) => item.service_name).join(", ") || "Salon appointment"}</h2><p className="mt-3 text-xs text-white/60"><CalendarDays size={13} className="mr-2 inline" /> {formatDate(upcoming[0].starts_at)}</p></div><span className="border border-[#c6a66a]/50 px-3 py-2 text-[9px] uppercase tracking-widest text-[#d3b77f]">{upcoming[0].status.replace("_", " ")}</span></div> : <p className="mt-4 text-sm text-white/60">No upcoming appointments. Find your next chair when you&apos;re ready.</p>}</article>
+        <article className="bg-[#171715] p-6 text-white sm:col-span-2"><p className="eyebrow">Next appointment</p>{appointmentsError ? <p role="alert" className="mt-4 text-sm text-red-200">Appointment history could not be loaded. Refresh and try again.</p> : upcoming[0] ? <div className="mt-4 flex flex-wrap items-end justify-between gap-5"><div><h2 className="serif text-3xl">{upcoming[0].appointment_items.map((item) => item.service_name).join(", ") || "Salon appointment"}</h2><p className="mt-3 text-xs text-white/60"><CalendarDays size={13} className="mr-2 inline" /> {formatDate(upcoming[0].starts_at)}</p></div><span className="border border-[#c6a66a]/50 px-3 py-2 text-[9px] uppercase tracking-widest text-[#d3b77f]">{appointmentStatusLabel(upcoming[0].status)}</span></div> : <p className="mt-4 text-sm text-white/60">No upcoming appointments. Find your next chair when you&apos;re ready.</p>}</article>
         <article className="border border-black/10 bg-white p-6"><Gift className="text-[#ab8c55]" size={17} /><p className="serif mt-4 text-4xl">{customer?.loyalty_balance ?? "—"}</p><p className="mt-1 text-[10px] text-[#79776f]">Current loyalty balance</p><p className="mt-4 text-[9px] leading-4 text-[#89877f]">Points can be redeemed when loyalty rewards are enabled by the salon.</p></article>
       </section>
       <section className="mt-7 border border-black/10 bg-white">
@@ -100,7 +114,7 @@ export default async function CustomerDashboard() {
             const total = items.reduce((sum, item) => sum + item.unit_price_paise, 0);
             const isUpcoming = new Date(appointment.starts_at).getTime() > Date.now();
             const canCancel = isUpcoming && ["requested", "confirmed"].includes(appointment.status);
-            return <div key={appointment.id} className="flex flex-wrap items-center justify-between gap-4 px-5 py-5"><div className="min-w-[220px] flex-1"><p className="text-xs font-medium">{items.map((item) => item.service_name).join(", ") || "Salon appointment"}</p><p className="mt-1 text-[10px] text-[#89877f]">{formatDate(appointment.starts_at)}</p>{appointment.status === "completed" && (feedbackError ? <p className="mt-2 text-[9px] text-red-700">Feedback status is unavailable; reload before submitting.</p> : feedbackAppointmentIds.has(appointment.id) ? <p className="mt-2 text-[9px] text-green-700">Feedback received · private to the salon</p> : <CustomerFeedbackForm appointmentId={appointment.id} />)}</div><div className="flex items-center gap-4"><div className="text-right"><p className="text-xs">{formatInr(total)}</p><p className="mt-1 text-[9px] capitalize text-[#987844]">{appointment.status.replace("_", " ")}</p></div>{canCancel && <CancelAppointmentButton appointmentId={appointment.id} />}</div></div>;
+            return <div key={appointment.id} className="flex flex-wrap items-center justify-between gap-4 px-5 py-5"><div className="min-w-[220px] flex-1"><p className="text-xs font-medium">{items.map((item) => item.service_name).join(", ") || "Salon appointment"}</p><p className="mt-1 text-[10px] text-[#89877f]">{formatDate(appointment.starts_at)}</p>{appointment.status === "completed" && (feedbackError ? <p className="mt-2 text-[9px] text-red-700">Feedback status is unavailable; reload before submitting.</p> : feedbackAppointmentIds.has(appointment.id) ? <p className="mt-2 text-[9px] text-green-700">Feedback received · private to the salon</p> : <CustomerFeedbackForm appointmentId={appointment.id} />)}</div><div className="flex items-center gap-4"><div className="text-right"><p className="text-xs">{formatInr(total)}</p><p className="mt-1 text-[9px] text-[#987844]">{appointmentStatusLabel(appointment.status)}</p></div>{canCancel && <CancelAppointmentButton appointmentId={appointment.id} />}</div></div>;
           })}</div> : <p className="px-5 py-12 text-center text-sm text-[#79776f]">No appointments are linked to your account yet.</p>}
       </section>
       {!customer && <p className="mt-5 text-center text-xs text-[#79776f]">Your verified email does not yet have a salon customer record. Contact the salon to link your previous visits.</p>}

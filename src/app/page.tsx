@@ -4,7 +4,7 @@ import {
   ArrowDown, ArrowRight, ArrowUpRight, Check, Clock3, Instagram, Mail, MapPin,
   Menu, Phone, Scissors, ShieldCheck, Sparkles, Star, UserRound, X
 } from "lucide-react";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { BrandLogo } from "@/components/brand-logo";
 import { getSalonDate, isSalonDateClosed, isWithinSalonHours } from "@/lib/salon-hours";
 
@@ -17,6 +17,25 @@ type SalonService = {
   category: string;
 };
 type PublicReview = { rating: number; comments: string; customer_name: string; created_at: string };
+type BookingConfirmation = {
+  reference: string;
+  serviceName: string;
+  date: string;
+  time: string;
+  status: string;
+};
+const salonTimeFormatter = new Intl.DateTimeFormat("en-IN", {
+  timeZone: "Asia/Kolkata",
+  hour: "numeric",
+  minute: "2-digit",
+  hour12: true
+});
+const salonTimeValueFormatter = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Kolkata",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23"
+});
 const serviceCategories = [
   { title: "Haircuts", categories: ["Haircuts"], image: "photo-1621605815971-fbc98d665033" },
   { title: "Beard styling & shaving", categories: ["Beard styling", "Shaving"], image: "photo-1622286342621-4bd786c2447c" },
@@ -48,9 +67,14 @@ export default function Home() {
   const [selectedDate, setSelectedDate] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string[] | null>(null);
   const [showAllServices, setShowAllServices] = useState(false);
-  const [appointmentReference, setAppointmentReference] = useState("");
+  const [bookingConfirmation, setBookingConfirmation] = useState<BookingConfirmation | null>(null);
   const [bookingError, setBookingError] = useState("");
   const [bookingBusy, setBookingBusy] = useState(false);
+  const [loginRequired, setLoginRequired] = useState(false);
+  const [availableSlots, setAvailableSlots] = useState<string[]>([]);
+  const [availabilityBusy, setAvailabilityBusy] = useState(false);
+  const [availabilityError, setAvailabilityError] = useState("");
+  const bookingSubmission = useRef(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -82,6 +106,49 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("book") !== "1") return;
+    setBookingOpen(true);
+    url.searchParams.delete("book");
+    window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const selectedService = services.find((item) => item.slug === service);
+    if (!servicesLive || !selectedService || !selectedDate || isSalonDateClosed(selectedDate)) {
+      setAvailableSlots([]);
+      setAvailabilityError("");
+      setAvailabilityBusy(false);
+      return () => controller.abort();
+    }
+
+    setAvailableSlots([]);
+    setAvailabilityBusy(true);
+    setAvailabilityError("");
+    const query = new URLSearchParams({ serviceSlug: selectedService.slug, date: selectedDate });
+    fetch(`/api/appointments/availability?${query}`, { signal: controller.signal })
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error ?? "Appointment availability could not be loaded.");
+        if (!Array.isArray(result.slots) || !result.slots.every((slot: unknown) => typeof slot === "string")) {
+          throw new Error("Appointment availability returned an invalid response.");
+        }
+        return result.slots as string[];
+      })
+      .then(setAvailableSlots)
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        setAvailableSlots([]);
+        setAvailabilityError(error instanceof Error ? error.message : "Appointment availability could not be loaded.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setAvailabilityBusy(false);
+      });
+    return () => controller.abort();
+  }, [service, selectedDate, services, servicesLive]);
+
+  useEffect(() => {
     const controller = new AbortController();
     fetch("/api/feedback", { signal: controller.signal })
       .then(async (response) => {
@@ -106,16 +173,12 @@ export default function Home() {
   async function submitBooking(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBookingError("");
+    setLoginRequired(false);
     setBookingBusy(true);
     const formData = new FormData(event.currentTarget);
     const serviceSlug = String(formData.get("serviceSlug"));
     const phone = String(formData.get("phone") ?? "").trim();
     const email = String(formData.get("email") ?? "").trim();
-    if (!phone && !email) {
-      setBookingError("Enter an email address or mobile number so the salon can contact you about the appointment.");
-      setBookingBusy(false);
-      return;
-    }
     const date = String(formData.get("date"));
     const time = String(formData.get("time"));
     const selectedService = services.find((item) => item.slug === serviceSlug);
@@ -135,6 +198,20 @@ export default function Home() {
       setBookingBusy(false);
       return;
     }
+    if (startsAt <= new Date()) {
+      setBookingError("Choose an appointment time in the future.");
+      setBookingBusy(false);
+      return;
+    }
+    if (!availableSlots.some((slot) => salonTimeValueFormatter.format(new Date(slot)) === time)) {
+      setBookingError("That time is no longer available. Choose one of the currently available times.");
+      setBookingBusy(false);
+      return;
+    }
+    if (bookingSubmission.current) {
+      return;
+    }
+    bookingSubmission.current = true;
     try {
       const response = await fetch("/api/appointments", {
         method: "POST",
@@ -149,15 +226,29 @@ export default function Home() {
         })
       });
       const result = await response.json();
+      if (response.status === 401) setLoginRequired(true);
       if (!response.ok) throw new Error(result.error ?? "We couldn't place that request. Please try again.");
       if (typeof result.appointmentId !== "string") {
         throw new Error("The salon did not return a saved appointment reference. No confirmation was recorded.");
       }
-      setAppointmentReference(result.appointmentId);
+      setBookingConfirmation({
+        reference: result.appointmentId,
+        serviceName: selectedService.name,
+        date: new Intl.DateTimeFormat("en-IN", {
+          timeZone: "Asia/Kolkata",
+          weekday: "long",
+          day: "numeric",
+          month: "long",
+          year: "numeric"
+        }).format(startsAt),
+        time: salonTimeFormatter.format(startsAt),
+        status: result.status === "requested" ? "Pending owner confirmation" : "Status returned by salon"
+      });
       setSubmitted(true);
     } catch (error) {
       setBookingError(error instanceof Error ? error.message : "Something went wrong. Please try again.");
     } finally {
+      bookingSubmission.current = false;
       setBookingBusy(false);
     }
   }
@@ -167,10 +258,6 @@ export default function Home() {
     ? services.filter((item) => selectedCategory.includes(item.category))
     : services;
   const displayedServices = showAllServices ? visibleServices : visibleServices.slice(0, 6);
-  const availableSlots = selectedService
-    ? Array.from({ length: 30 }, (_, index) => 6 * 60 + index * 30)
-      .filter((minutes) => minutes + selectedService.duration <= 21 * 60)
-    : [];
   const packageService = servicesLive
     ? services.find((item) => /combo|package|ritual/i.test(`${item.name} ${item.slug} ${item.category}`))
     : undefined;
@@ -357,20 +444,20 @@ export default function Home() {
             <span className="eyebrow">The first step</span><h2 id="booking-title" className="serif mt-3 text-4xl">Find your time.</h2><p className="mt-2 text-xs leading-5 text-[#77746c]">Choose a service and we’ll be in touch to confirm your chair.</p>
             <form onSubmit={submitBooking} className="mt-7 space-y-4">
               <label className="block text-[9px] uppercase tracking-[.15em]">Your name<input name="fullName" required minLength={2} maxLength={120} placeholder="How should we greet you?" className="mt-2 block w-full border border-black/15 bg-transparent px-4 py-3 text-sm normal-case tracking-normal outline-none focus:border-[#b99a61]" /></label>
-              <label className="block text-[9px] uppercase tracking-[.15em]">Email address <span className="normal-case tracking-normal text-[#89877f]">or</span> mobile number<input name="email" type="email" maxLength={254} placeholder="you@example.com (optional)" className="mt-2 block w-full border border-black/15 bg-transparent px-4 py-3 text-sm normal-case tracking-normal outline-none focus:border-[#b99a61]" /></label>
-              <label className="block text-[9px] uppercase tracking-[.15em]">Mobile number <span className="normal-case tracking-normal text-[#89877f]">optional if email provided</span><input name="phone" pattern="[6-9][0-9]{9}" inputMode="numeric" placeholder="10-digit Indian contact number" className="mt-2 block w-full border border-black/15 bg-transparent px-4 py-3 text-sm normal-case tracking-normal outline-none focus:border-[#b99a61]" /></label>
+              <p className="text-[10px] leading-5 text-[#77746c]">Your verified sign-in email will be attached to this booking. Add a mobile number if you would like the salon to have it too.</p>
+              <label className="block text-[9px] uppercase tracking-[.15em]">Mobile number <span className="normal-case tracking-normal text-[#89877f]">optional</span><input name="phone" pattern="[6-9][0-9]{9}" inputMode="numeric" placeholder="10-digit Indian contact number" className="mt-2 block w-full border border-black/15 bg-transparent px-4 py-3 text-sm normal-case tracking-normal outline-none focus:border-[#b99a61]" /></label>
               <label className="block text-[9px] uppercase tracking-[.15em]">Your service<select name="serviceSlug" value={service} onChange={(e) => setService(e.target.value)} className="mt-2 block w-full border border-black/15 bg-transparent px-4 py-3 text-sm normal-case tracking-normal outline-none focus:border-[#b99a61]">{services.map((item) => <option key={item.slug} value={item.slug}>{item.name} · ₹{item.price}</option>)}</select></label>
               <div className="grid grid-cols-2 gap-4">
                 <label className="block text-[9px] uppercase tracking-[.15em]">Date<input name="date" required type="date" min={getSalonDate()} max={getSalonDate(new Date(Date.now() + 90 * 86400000))} value={selectedDate} onChange={(event) => { setSelectedDate(event.target.value); setBookingError(isSalonDateClosed(event.target.value) ? "The salon is closed on Tuesdays. Choose Wednesday to Monday." : ""); }} className="mt-2 block w-full border border-black/15 bg-transparent px-3 py-3 text-sm tracking-normal outline-none focus:border-[#b99a61]" /><span className="mt-1 block text-[8px] normal-case tracking-normal text-[#89877f]">Wednesday–Monday · Tuesday closed</span></label>
-                <label className="block text-[9px] uppercase tracking-[.15em]">Preferred time<select key={`${service}-${selectedDate}`} name="time" required defaultValue="" disabled={!selectedService || isSalonDateClosed(selectedDate)} className="mt-2 block w-full border border-black/15 bg-transparent px-3 py-3 text-sm tracking-normal outline-none focus:border-[#b99a61] disabled:opacity-50"><option value="" disabled>{!selectedService ? "No approved services" : isSalonDateClosed(selectedDate) ? "Tuesday closed" : "Select slot"}</option>{availableSlots.map((minutes) => { const hour = Math.floor(minutes / 60); const minute = minutes % 60; const value = `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`; const label = `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`; return <option value={value} key={value}>{label}</option>; })}</select><span className="mt-1 block text-[8px] normal-case tracking-normal text-[#89877f]">6:00 AM–9:00 PM · service ends by closing</span></label>
+                <label className="block text-[9px] uppercase tracking-[.15em]">Preferred time<select key={`${service}-${selectedDate}`} name="time" required defaultValue="" disabled={!selectedService || isSalonDateClosed(selectedDate) || availabilityBusy || availableSlots.length === 0} className="mt-2 block w-full border border-black/15 bg-transparent px-3 py-3 text-sm tracking-normal outline-none focus:border-[#b99a61] disabled:opacity-50"><option value="" disabled>{!selectedService ? "No approved services" : isSalonDateClosed(selectedDate) ? "Tuesday closed" : availabilityBusy ? "Checking availability…" : availableSlots.length ? "Select available time" : "No available times"}</option>{availableSlots.map((slot) => { const slotDate = new Date(slot); return <option value={salonTimeValueFormatter.format(slotDate)} key={slot}>{salonTimeFormatter.format(slotDate)}</option>; })}</select><span className="mt-1 block text-[8px] normal-case tracking-normal text-[#89877f]">{availabilityError || "Live salon availability · Wednesday–Monday, 6:00 AM–9:00 PM"}</span></label>
               </div>
               <label className="flex gap-2 text-[10px] leading-5 text-[#77746c]"><input name="contactConsent" required type="checkbox" className="mt-1 accent-[#ad905b]" /> I consent to the salon contacting me about this appointment using the contact detail I provided. This is not marketing consent.</label>
-              {bookingError && <p role="alert" className="text-xs text-red-700">{bookingError}</p>}
+              {bookingError && <p role="alert" className="text-xs text-red-700">{bookingError}{loginRequired && <> <a href="/login?next=%2F%3Fbook%3D1" target="_blank" rel="noreferrer" className="font-semibold underline">Sign in to your customer account</a>, then return here and retry.</>}</p>}
               {(!servicesLive || !services.length) && <p role="status" className="text-[10px] leading-5 text-amber-800">{servicesError || "Online booking will open after an active service and approved price are configured."}</p>}
               <button disabled={bookingBusy || !servicesLive || !services.length} className="w-full bg-[#171715] py-4 text-[10px] font-bold uppercase tracking-[.15em] text-white transition hover:bg-[#36342f] disabled:cursor-not-allowed disabled:opacity-50">{bookingBusy ? "Sending request…" : "Request appointment"} <ArrowRight size={14} className="ml-3 inline" /></button>
             </form>
             <p className="mt-4 text-center text-[9px] leading-4 text-[#8b8981]"><MapPin size={11} className="mr-1 inline" /> Hyderabad, India · Address details to be confirmed · Requests require salon confirmation</p>
-          </> : <div className="py-10 text-center"><div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#e5dfd1] text-[#877044]"><Check /></div><h2 className="serif mt-6 text-4xl">Request received.</h2><p className="mx-auto mt-3 max-w-xs text-sm leading-6 text-[#77746c]">Your request is saved and is awaiting salon confirmation. We have not taken payment or sent any WhatsApp message.</p><p className="mt-4 break-all text-[9px] text-[#89877f]">Reference: {appointmentReference}</p><button onClick={() => { setBookingOpen(false); setSubmitted(false); setBookingError(""); }} className="mt-7 border-b border-[#b99a61] pb-2 text-[10px] uppercase tracking-widest">Back to GROOMIX</button></div>}
+          </> : <div className="py-10 text-center"><div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#e5dfd1] text-[#877044]"><Check /></div><h2 className="serif mt-6 text-4xl">Request received.</h2><p className="mx-auto mt-3 max-w-xs text-sm leading-6 text-[#77746c]">Your request is saved and is awaiting salon confirmation. We have not taken payment or sent any WhatsApp message.</p>{bookingConfirmation && <div className="mx-auto mt-5 max-w-sm border-y border-black/10 py-4 text-left text-xs leading-6 text-[#4c4a44]"><p><strong>Service:</strong> {bookingConfirmation.serviceName}</p><p><strong>Date:</strong> {bookingConfirmation.date}</p><p><strong>Time:</strong> {bookingConfirmation.time} IST</p><p><strong>Status:</strong> {bookingConfirmation.status}</p><p className="mt-2 break-all text-[9px] text-[#89877f]"><strong>Reference:</strong> {bookingConfirmation.reference}</p></div>}<button onClick={() => { setBookingOpen(false); setSubmitted(false); setBookingError(""); setLoginRequired(false); setBookingConfirmation(null); }} className="mt-7 border-b border-[#b99a61] pb-2 text-[10px] uppercase tracking-widest">Back to GROOMIX</button></div>}
         </div>
       </div>}
     </main>

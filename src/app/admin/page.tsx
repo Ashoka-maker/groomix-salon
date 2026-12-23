@@ -24,6 +24,22 @@ function formatTime(value: string) {
   }).format(new Date(value));
 }
 
+function formatAppointmentDateTime(value: string) {
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true
+  }).format(new Date(value));
+}
+
+function appointmentStatusLabel(status: string) {
+  return status === "requested" ? "Pending" : status.replace("_", " ");
+}
+
 function formatInr(paise: number) {
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
@@ -61,13 +77,14 @@ export default async function AdminDashboard() {
   }
 
   const { today, start, end } = getHyderabadDayRange();
+  const now = new Date().toISOString();
   const [appointmentsResult, revenueResult] = await Promise.all([
     supabase
       .from("appointments")
-      .select("id, status, starts_at, ends_at, customers(full_name, phone), staff(full_name), appointment_items(service_name, unit_price_paise)")
-      .gte("starts_at", start)
-      .lt("starts_at", end)
-      .order("starts_at"),
+      .select("id, status, starts_at, ends_at, customers(full_name, phone), appointment_items(service_name, unit_price_paise)")
+      .or(`status.eq.requested,and(starts_at.gte.${now},status.in.(confirmed,checked_in,in_service)),and(starts_at.gte.${start},starts_at.lt.${end})`)
+      .order("starts_at", { ascending: true })
+      .limit(200),
     supabase
       .from("invoices")
       .select("total_paise")
@@ -76,6 +93,9 @@ export default async function AdminDashboard() {
       .lt("issued_at", end)
   ]);
   const appointments = appointmentsResult.data ?? [];
+  const todayAppointments = appointments.filter((appointment) =>
+    appointment.starts_at >= start && appointment.starts_at < end
+  );
   const revenue = revenueResult.data?.reduce((total, invoice) => total + invoice.total_paise, 0);
 
   return <main className="min-h-screen bg-[#f3f1ec] text-[#191917]">
@@ -91,27 +111,25 @@ export default async function AdminDashboard() {
       <section className="mt-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {[
           { title: "Today's paid revenue", value: revenueResult.error ? "Unavailable" : formatInr(revenue ?? 0), note: revenueResult.error ? "Invoice data could not be loaded" : "Paid invoices · INR", icon: CircleDollarSign },
-          { title: "Today's appointments", value: appointmentsResult.error ? "Unavailable" : String(appointments.length), note: appointmentsResult.error ? "Appointment data could not be loaded" : "Live records in Hyderabad time", icon: CalendarDays },
+          { title: "Today's appointments", value: appointmentsResult.error ? "Unavailable" : String(todayAppointments.length), note: appointmentsResult.error ? "Appointment data could not be loaded" : "Live records in Hyderabad time", icon: CalendarDays },
           { title: "Awaiting confirmation", value: appointmentsResult.error ? "—" : String(appointments.filter((appointment) => appointment.status === "requested").length), note: "Appointment requests", icon: UsersRound },
-          { title: "Completed today", value: appointmentsResult.error ? "—" : String(appointments.filter((appointment) => appointment.status === "completed").length), note: "Completion status", icon: Clock3 }
+          { title: "Completed today", value: appointmentsResult.error ? "—" : String(todayAppointments.filter((appointment) => appointment.status === "completed").length), note: "Completion status", icon: Clock3 }
         ].map((card) => <article key={card.title} className="border border-black/10 bg-white p-5"><div className="flex items-center justify-between text-[10px] text-[#77746c]"><span>{card.title}</span><card.icon size={16} className="text-[#ab8c55]" /></div><p className="serif mt-5 text-3xl">{card.value}</p><p className="mt-1 text-[10px] text-[#77746c]">{card.note}</p></article>)}
       </section>
       <section className="mt-8 border border-black/10 bg-white">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-black/10 p-5"><div><p className="eyebrow">On the books · {today}</p><h2 className="serif mt-2 text-2xl">Today&apos;s appointments</h2></div><span className="text-[10px] text-[#77746c]">{appointmentsResult.error ? "Query failed" : `${appointments.length} live record${appointments.length === 1 ? "" : "s"}`}</span></div>
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-black/10 p-5"><div><p className="eyebrow">Owner booking desk · {today}</p><h2 className="serif mt-2 text-2xl">Pending requests & upcoming appointments</h2></div><span className="text-[10px] text-[#77746c]">{appointmentsResult.error ? "Query failed" : `${appointments.length} live record${appointments.length === 1 ? "" : "s"}`}</span></div>
         {appointmentsResult.error ? <div role="alert" className="p-6 text-sm text-red-700">Appointments could not be loaded. Verify the migration is applied and the signed-in staff role has permission.</div>
-          : <div className="overflow-x-auto"><table className="w-full min-w-[970px] text-left"><thead className="bg-[#f8f7f4] text-[9px] uppercase tracking-[.12em] text-[#89877f]"><tr>{["Time", "Customer", "Mobile", "Service", "Barber", "Status", "Actions"].map((label) => <th className="px-4 py-3 font-medium" key={label}>{label}</th>)}</tr></thead><tbody>
+          : <div className="overflow-x-auto"><table className="w-full min-w-[850px] text-left"><thead className="bg-[#f8f7f4] text-[9px] uppercase tracking-[.12em] text-[#89877f]"><tr>{["Appointment", "Customer", "Mobile", "Service", "Status", "Owner actions"].map((label) => <th className="px-4 py-3 font-medium" key={label}>{label}</th>)}</tr></thead><tbody>
             {appointments.map((appointment) => {
               const customer = Array.isArray(appointment.customers) ? appointment.customers[0] : appointment.customers;
-              const barber = Array.isArray(appointment.staff) ? appointment.staff[0] : appointment.staff;
               const items = appointment.appointment_items ?? [];
               return <tr key={appointment.id} className="border-t border-black/5 text-xs">
-                <td className="whitespace-nowrap px-4 py-4 text-[#79776f]">{formatTime(appointment.starts_at)} – {formatTime(appointment.ends_at)}</td>
+                <td className="whitespace-nowrap px-4 py-4 text-[#79776f]">{formatAppointmentDateTime(appointment.starts_at)} – {formatTime(appointment.ends_at)}</td>
                 <td className="px-4 py-4 font-medium">{customer?.full_name ?? "Customer record unavailable"}</td>
                 <td className="px-4 py-4 text-[#79776f]">{customer?.phone ? `+91 ${customer.phone}` : "—"}</td>
                 <td className="px-4 py-4">{items.map((item) => item.service_name).join(", ") || "—"}</td>
-                <td className="px-4 py-4 text-[#79776f]">{barber?.full_name ?? "Unassigned"}</td>
-                <td className="px-4 py-4"><span className={`rounded-full px-2.5 py-1 text-[9px] ${statusClass[appointment.status] ?? "bg-gray-100"}`}>{appointment.status.replace("_", " ")}</span></td>
-                <td className="px-4 py-4"><AppointmentActions id={appointment.id} status={appointment.status} /></td>
+                <td className="px-4 py-4"><span className={`rounded-full px-2.5 py-1 text-[9px] ${statusClass[appointment.status] ?? "bg-gray-100"}`}>{appointmentStatusLabel(appointment.status)}</span></td>
+                <td className="px-4 py-4"><AppointmentActions id={appointment.id} status={appointment.status} startsAt={appointment.starts_at} endsAt={appointment.ends_at} /></td>
               </tr>;
             })}
           </tbody></table>
