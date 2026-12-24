@@ -18,9 +18,10 @@ export function BrandLogo({ tone = "dark", iconOnly = false, className = "" }: B
     <Link href="/" aria-label="GROOMIX home" className={`inline-flex shrink-0 ${className}`}>
       <Image
         src={src}
-        alt={iconOnly ? "GROOMIX" : "GROOMIX Men's Grooming Salon"}
+        alt={iconOnly ? "GROOMIX" : "GROOMIX Men's Barber and Grooming Salon"}
         width={iconOnly ? 52 : 216}
         height={iconOnly ? 52 : 47}
+        className="h-full w-full object-contain"
         priority
       />
     </Link>

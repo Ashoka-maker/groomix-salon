@@ -98,6 +98,13 @@ function formatPrice(pricePaise: number) {
   }).format(pricePaise / 100);
 }
 
+function normalizeIndianPhone(value: string) {
+  const digits = value.replace(/\D/g, "");
+  if (digits.length === 12 && digits.startsWith("91")) return digits.slice(2);
+  if (digits.length === 11 && digits.startsWith("0")) return digits.slice(1);
+  return digits.slice(0, 10);
+}
+
 function isBookingDraft(value: unknown): value is BookingDraft {
   if (!value || typeof value !== "object") return false;
   const draft = value as Partial<BookingDraft>;
@@ -145,6 +152,7 @@ export function BookingExperience({
   const [maximumDate, setMaximumDate] = useState("");
   const [slots, setSlots] = useState<string[]>([]);
   const [selectedTime, setSelectedTime] = useState(initialTime);
+  const [selectedSlotValue, setSelectedSlotValue] = useState("");
   const [availabilityBusy, setAvailabilityBusy] = useState(false);
   const [availabilityError, setAvailabilityError] = useState("");
   const [contactConsent, setContactConsent] = useState(false);
@@ -157,7 +165,7 @@ export function BookingExperience({
   const bookingRequestRef = useRef<{ fingerprint: string; requestId: string } | null>(null);
 
   const selectedService = services.find((item) => item.slug === serviceSlug);
-  const selectedSlot = slots.find((slot) => timeValueFormatter.format(new Date(slot)) === selectedTime);
+  const selectedSlot = slots.find((slot) => slot === selectedSlotValue);
   const canSubmit = Boolean(
     selectedService &&
     fullName.trim().length >= 2 &&
@@ -168,6 +176,14 @@ export function BookingExperience({
     !bookingBusy &&
     !bookingSaved
   );
+  const bookingRequirements = [
+    !selectedService && "Choose a service.",
+    !date || isSalonDateClosed(date) ? "Choose an open appointment date." : null,
+    !selectedSlot && !availabilityBusy && "Choose an available time.",
+    fullName.trim().length < 2 && "Enter your full name.",
+    !/^[6-9][0-9]{9}$/.test(phone.trim()) && "Enter a valid 10-digit Indian mobile number.",
+    !contactConsent && "Accept appointment contact consent."
+  ].filter((requirement): requirement is string => Boolean(requirement));
 
   useEffect(() => {
     const today = getSalonDate();
@@ -260,6 +276,15 @@ export function BookingExperience({
       });
     return () => controller.abort();
   }, [date, serviceSlug]);
+
+  useEffect(() => {
+    if (!selectedTime) {
+      setSelectedSlotValue("");
+      return;
+    }
+    const matchingSlot = slots.find((slot) => timeValueFormatter.format(new Date(slot)) === selectedTime);
+    setSelectedSlotValue(matchingSlot ?? "");
+  }, [selectedTime, slots]);
 
   function currentDraft(): BookingDraft {
     return {
@@ -363,6 +388,7 @@ export function BookingExperience({
       return;
     }
     const requestId = bookingRequestRef.current.requestId;
+    const whatsappWindow = window.open("about:blank", "_blank");
     setBookingBusy(true);
     try {
       const response = await fetch("/api/appointments", {
@@ -414,15 +440,17 @@ export function BookingExperience({
       const whatsappHref = `https://wa.me/919663427720?${new URLSearchParams({ text: message })}`;
       let whatsappOpened = false;
       if (result.status === "requested") {
-        try {
-          const whatsappWindow = window.open(whatsappHref, "_blank");
-          if (whatsappWindow) {
+        if (whatsappWindow) {
+          try {
             whatsappWindow.opener = null;
+            whatsappWindow.location.href = whatsappHref;
             whatsappOpened = true;
+          } catch {
+            whatsappWindow.close();
           }
-        } catch {
-          // The visible WhatsApp fallback remains available when popups are blocked.
         }
+      } else {
+        whatsappWindow?.close();
       }
 
       setConfirmation({
@@ -444,6 +472,7 @@ export function BookingExperience({
         setDraftError("Your appointment request was saved, but its temporary draft could not be cleared from this browser.");
       }
     } catch (error) {
+      whatsappWindow?.close();
       setBookingError(error instanceof Error ? error.message : "Your appointment request could not be placed.");
     } finally {
       setBookingBusy(false);
@@ -503,6 +532,7 @@ export function BookingExperience({
                         onClick={() => {
                           setServiceSlug(item.slug);
                           setSelectedTime("");
+                          setSelectedSlotValue("");
                           setIsCustomRequest(false);
                         }}
                         className={`min-h-[112px] min-w-0 rounded-sm border p-4 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9b793e] ${
@@ -603,6 +633,7 @@ export function BookingExperience({
                   onChange={(event) => {
                     setDate(event.target.value);
                     setSelectedTime("");
+                    setSelectedSlotValue("");
                     setBookingError("");
                   }}
                   className={inputClassName}
@@ -626,7 +657,7 @@ export function BookingExperience({
                     {slots.map((slot) => {
                       const slotDate = new Date(slot);
                       const time = timeValueFormatter.format(slotDate);
-                      const selected = selectedTime === time;
+                      const selected = selectedSlotValue === slot;
                       return (
                         <button
                           key={slot}
@@ -634,6 +665,7 @@ export function BookingExperience({
                           aria-pressed={selected}
                           onClick={() => {
                             setSelectedTime(time);
+                            setSelectedSlotValue(slot);
                             setBookingError("");
                           }}
                           className={`min-h-11 min-w-0 rounded-sm border px-2 py-2 text-sm font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9b793e] ${
@@ -681,14 +713,13 @@ export function BookingExperience({
                   Mobile number
                   <input
                     id="booking-phone"
-                    autoComplete="tel-national"
+                    autoComplete="tel"
                     type="tel"
                     required
                     inputMode="numeric"
                     pattern="[6-9][0-9]{9}"
-                    maxLength={10}
                     value={phone}
-                    onChange={(event) => setPhone(event.target.value.replace(/\D/g, "").slice(0, 10))}
+                    onChange={(event) => setPhone(normalizeIndianPhone(event.target.value))}
                     placeholder="10-digit Indian mobile"
                     className={inputClassName}
                   />
@@ -718,6 +749,12 @@ export function BookingExperience({
               >
                 {bookingError || draftError}
               </div>
+            )}
+
+            {!canSubmit && !bookingBusy && !bookingSaved && !isCustomRequest && (
+              <p aria-live="polite" className="text-center text-xs leading-5 text-white/70">
+                {availabilityBusy && !selectedSlot ? "Checking available times…" : bookingRequirements.join(" ")}
+              </p>
             )}
 
             <button

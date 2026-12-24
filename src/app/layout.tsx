@@ -6,7 +6,7 @@ export const metadata: Metadata = {
   description:
     "GROOMIX Men's Grooming Salon. Look Sharp. Feel Confident. Explore haircut, beard grooming and salon services.",
   icons: {
-    icon: "/brand/groomix-icon.svg"
+    icon: "/favicon.svg"
   }
 };
 

@@ -1,7 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120" fill="none">
-  <rect width="120" height="120" rx="60" fill="#191917"/>
-  <circle cx="60" cy="60" r="47" stroke="#C9A96E" stroke-width="2"/>
-  <path d="M81 40.4C76.1 33.9 69.1 30.2 60.5 30.2c-16.2 0-27.8 11.6-27.8 28.1s11.6 28 27.8 28c9.1 0 16.7-3.7 21.3-10.1V60H61.2v9.1h10.2c-2.7 5.2-7.5 8-13.4 8-10 0-16.8-7.7-16.8-18.8 0-11.2 6.8-18.9 16.8-18.9 5.7 0 9.9 2 13.2 6.1l9.8-5.1Z" fill="#C9A96E"/>
-  <path d="m70.8 34.2 18.1 18.1M84.9 30.1a7 7 0 0 1 9.9 9.9L73 61.8l-9.9-9.9 21.8-21.8Z" stroke="#C9A96E" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="68.2" cy="56.6" r="1.7" fill="#C9A96E"/>
+  <defs>
+    <clipPath id="pole">
+      <rect x="44" y="31" width="32" height="58" rx="16"/>
+    </clipPath>
+  </defs>
+  <rect width="120" height="120" rx="28" fill="#191917"/>
+  <circle cx="60" cy="60" r="50" stroke="#C9A96E" stroke-width="2"/>
+  <path d="M51 20h18v11H51zM48 89h24v11H48z" fill="#C9A96E"/>
+  <rect x="44" y="31" width="32" height="58" rx="16" fill="#191917" stroke="#F7F2E8" stroke-width="2"/>
+  <g clip-path="url(#pole)">
+    <path d="M32 49 58 23l11 11-26 26zM49 67l26-26 11 11-26 26zM66 84l26-26 11 11-26 26z" fill="#C9A96E"/>
+    <path d="m37 70 26-26 9 9-26 26zM55 87l26-26 9 9-26 26z" fill="#F7F2E8"/>
+  </g>
 </svg>
