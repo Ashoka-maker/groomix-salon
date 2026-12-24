@@ -428,14 +428,37 @@ export function BookingExperience({
       }).format(startsAt);
       const timeLabel = timeLabelFormatter.format(startsAt);
       const message = [
-        "GROOMIX booking request",
-        `Customer name: ${result.booking.fullName}`,
-        `Customer mobile number: ${result.booking.phone}`,
-        `Service name: ${result.booking.serviceName}`,
-        `Service price: ${formatPrice(result.booking.pricePaise)}`,
-        `Appointment date: ${dateLabel}`,
-        `Appointment time: ${timeLabel} IST`,
-        `Booking reference ID: ${result.appointmentId}`
+        "✨ *GROOMIX – MEN'S GROOMING STUDIO* ✨",
+        "",
+        "Hello! 👋",
+        "",
+        "A new appointment booking request has been submitted through our website.",
+        "",
+        "━━━━━━━━━━━━━━━━━━",
+        "📋 *BOOKING DETAILS*",
+        "━━━━━━━━━━━━━━━━━━",
+        "",
+        `👤 *Customer:* ${result.booking.fullName}`,
+        `📱 *Mobile:* ${result.booking.phone}`,
+        "",
+        `✂️ *Service:* ${result.booking.serviceName}`,
+        `💰 *Price:* ${formatPrice(result.booking.pricePaise)}`,
+        "",
+        `📅 *Date:* ${dateLabel}`,
+        `⏰ *Time:* ${timeLabel} IST`,
+        "",
+        "🔖 *Booking Reference:*",
+        result.appointmentId,
+        "",
+        "━━━━━━━━━━━━━━━━━━",
+        "",
+        "🙏 Thank you for choosing GROOMIX!",
+        "",
+        "We appreciate your trust in us. We look forward to giving you a great grooming experience.",
+        "",
+        "📌 *Action Required:* Please review this booking request and contact the customer to confirm the appointment.",
+        "",
+        "*GROOMIX – Look Sharp. Feel Confident.*"
       ].join("\n");
       const whatsappHref = `https://wa.me/919663427720?${new URLSearchParams({ text: message })}`;
       let whatsappOpened = false;
