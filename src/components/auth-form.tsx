@@ -9,7 +9,7 @@ import { BrandLogo } from "@/components/brand-logo";
 
 type AuthMode = "login" | "register" | "admin";
 
-export function AuthForm({ mode }: { mode: AuthMode }) {
+export function AuthForm({ mode, nextPath }: { mode: AuthMode; nextPath?: string }) {
   const router = useRouter();
   const supabaseConfigured = Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL &&
     (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY));
@@ -37,11 +37,11 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
       const { error: sendError } = await supabase.auth.signInWithOtp({
         email,
         options: {
-          shouldCreateUser: isRegister,
+          shouldCreateUser: isRegister && !isAdmin,
           ...(isRegister ? { data: { full_name: registrationName } } : {})
         }
       });
-      if (sendError) throw sendError;
+      if (sendError) throw getOtpRequestError(sendError, isRegister);
       setNotice(`A new verification code was requested for ${email}. Check your inbox and spam folder.`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "The code could not be resent. Please try again.");
@@ -80,11 +80,11 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
         const { error: sendError } = await supabase.auth.signInWithOtp({
           email: enteredEmail,
           options: {
-            shouldCreateUser: isRegister,
+            shouldCreateUser: isRegister && !isAdmin,
             ...(isRegister ? { data: { full_name: fullName } } : {})
           }
         });
-        if (sendError) throw sendError;
+        if (sendError) throw getOtpRequestError(sendError, isRegister);
         setEmail(enteredEmail);
         setRegistrationName(fullName);
         setCodeSent(true);
@@ -131,13 +131,7 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
           : "This account is not a customer account. Use the salon team sign-in if you are staff.");
       }
 
-      const requestedNext = new URLSearchParams(window.location.search).get("next");
-      const safeNext = requestedNext &&
-        requestedNext.startsWith("/") &&
-        !requestedNext.startsWith("//") &&
-        new URL(requestedNext, window.location.origin).origin === window.location.origin
-        ? requestedNext
-        : null;
+      const safeNext = getSafeNextPath(nextPath);
       router.replace(isAdmin ? "/admin" : safeNext ?? "/customer");
       router.refresh();
     } catch (caught) {
@@ -146,6 +140,12 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
       setBusy(false);
     }
   }
+
+  const authSwitchPath = isRegister ? "/login" : "/register";
+  const safeNextPath = getSafeNextPath(nextPath);
+  const authSwitchHref = safeNextPath
+    ? `${authSwitchPath}?${new URLSearchParams({ next: safeNextPath })}`
+    : authSwitchPath;
 
   return <main className="flex min-h-screen items-center justify-center bg-[#f3f1ec] px-5 py-12 text-[#191917]">
     <section className="w-full max-w-[440px] border border-black/10 bg-white p-7 sm:p-10">
@@ -187,12 +187,32 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
       </form>
       <div className="mt-6 border-t border-black/10 pt-5 text-xs leading-6 text-[#79776f]">
         {isAdmin ? <Link href="/login" className="underline underline-offset-2">Customer sign in</Link> : isRegister
-          ? <>Already have an account? <Link href="/login" className="underline underline-offset-2">Sign in</Link></>
-          : <>New here? <Link href="/register" className="underline underline-offset-2">Create a customer account</Link></>}
+          ? <>Already have an account? <Link href={authSwitchHref} className="underline underline-offset-2">Sign in</Link></>
+          : <>New here? <Link href={authSwitchHref} className="underline underline-offset-2">Create a customer account</Link></>}
       </div>
       <Link href="/" className="mt-5 inline-flex items-center gap-2 text-[9px] uppercase tracking-widest text-[#987844]"><ArrowLeft size={12} /> Back to the salon</Link>
     </section>
   </main>;
+}
+
+function getSafeNextPath(requestedNext: string | undefined) {
+  if (!requestedNext || !requestedNext.startsWith("/") || requestedNext.startsWith("//")) return null;
+  try {
+    return new URL(requestedNext, "https://groomix.invalid").origin === "https://groomix.invalid"
+      ? requestedNext
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function getOtpRequestError(error: Error, isRegister: boolean) {
+  if (isRegister && error.message.toLowerCase().includes("signups not allowed for otp")) {
+    return new Error(
+      "Supabase rejected new-customer OTP registration for the project configured in this app. Confirm that sign-ups are enabled for that exact project; email confirmation can remain enabled."
+    );
+  }
+  return error;
 }
 
 function zEmailIsValid(email: string) {

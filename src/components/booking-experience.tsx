@@ -71,10 +71,14 @@ function isBookingDraft(value: unknown): value is BookingDraft {
 
 export function BookingExperience({
   initialServiceSlug,
+  initialDate,
+  initialTime,
   isAuthenticatedCustomer,
   customerEmail
 }: {
   initialServiceSlug: string;
+  initialDate: string;
+  initialTime: string;
   isAuthenticatedCustomer: boolean;
   customerEmail: string | null;
 }) {
@@ -85,11 +89,11 @@ export function BookingExperience({
   const [serviceSlug, setServiceSlug] = useState(initialServiceSlug);
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
-  const [date, setDate] = useState("");
+  const [date, setDate] = useState(initialDate);
   const [minimumDate, setMinimumDate] = useState("");
   const [maximumDate, setMaximumDate] = useState("");
   const [slots, setSlots] = useState<string[]>([]);
-  const [selectedTime, setSelectedTime] = useState("");
+  const [selectedTime, setSelectedTime] = useState(initialTime);
   const [availabilityBusy, setAvailabilityBusy] = useState(false);
   const [availabilityError, setAvailabilityError] = useState("");
   const [contactConsent, setContactConsent] = useState(false);
@@ -115,7 +119,8 @@ export function BookingExperience({
     const today = getSalonDate();
     setMinimumDate(today);
     setMaximumDate(getSalonDate(new Date(Date.now() + 90 * 24 * 60 * 60 * 1000)));
-    setDate(today);
+    setDate(initialDate || today);
+    setSelectedTime(initialTime);
 
     try {
       const storedDraft = sessionStorage.getItem(draftStorageKey);
@@ -134,7 +139,7 @@ export function BookingExperience({
     } catch {
       setDraftError("Your saved booking details could not be restored. Please review the form before continuing.");
     }
-  }, [initialServiceSlug]);
+  }, [initialDate, initialServiceSlug, initialTime]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -212,9 +217,11 @@ export function BookingExperience({
       return;
     }
 
-    const returnPath = serviceSlug
-      ? `/book?service=${encodeURIComponent(serviceSlug)}`
-      : "/book";
+    const bookingParams = new URLSearchParams();
+    if (serviceSlug) bookingParams.set("service", serviceSlug);
+    if (date) bookingParams.set("date", date);
+    if (selectedTime) bookingParams.set("time", selectedTime);
+    const returnPath = bookingParams.size ? `/book?${bookingParams}` : "/book";
     router.push(`/login?next=${encodeURIComponent(returnPath)}`);
   }
 

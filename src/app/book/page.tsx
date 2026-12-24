@@ -6,10 +6,18 @@ export const dynamic = "force-dynamic";
 export default async function BookingPage({
   searchParams
 }: {
-  searchParams: Promise<{ service?: string | string[] }>;
+  searchParams: Promise<{
+    service?: string | string[];
+    date?: string | string[];
+    time?: string | string[];
+  }>;
 }) {
   const params = await searchParams;
-  const initialServiceSlug = Array.isArray(params.service) ? params.service[0] ?? "" : params.service ?? "";
+  const initialServiceSlug = firstQueryValue(params.service) ?? "";
+  const requestedDate = firstQueryValue(params.date);
+  const requestedTime = firstQueryValue(params.time);
+  const initialDate = requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate) ? requestedDate : "";
+  const initialTime = requestedTime && /^([01]\d|2[0-3]):[0-5]\d$/.test(requestedTime) ? requestedTime : "";
   const supabase = await createSupabaseServerClient();
   let isAuthenticatedCustomer = false;
   let customerEmail: string | null = null;
@@ -36,8 +44,14 @@ export default async function BookingPage({
   return (
     <BookingExperience
       initialServiceSlug={initialServiceSlug}
+      initialDate={initialDate}
+      initialTime={initialTime}
       isAuthenticatedCustomer={isAuthenticatedCustomer}
       customerEmail={customerEmail}
     />
   );
+}
+
+function firstQueryValue(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value[0] : value;
 }
