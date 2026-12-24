@@ -363,7 +363,6 @@ export function BookingExperience({
       return;
     }
     const requestId = bookingRequestRef.current.requestId;
-    const whatsappWindow = window.open("about:blank", "_blank");
     setBookingBusy(true);
     try {
       const response = await fetch("/api/appointments", {
@@ -414,16 +413,16 @@ export function BookingExperience({
       ].join("\n");
       const whatsappHref = `https://wa.me/919663427720?${new URLSearchParams({ text: message })}`;
       let whatsappOpened = false;
-      if (result.status === "requested" && whatsappWindow) {
+      if (result.status === "requested") {
         try {
-          whatsappWindow.opener = null;
-          whatsappWindow.location.href = whatsappHref;
-          whatsappOpened = true;
+          const whatsappWindow = window.open(whatsappHref, "_blank");
+          if (whatsappWindow) {
+            whatsappWindow.opener = null;
+            whatsappOpened = true;
+          }
         } catch {
-          whatsappWindow.close();
+          // The visible WhatsApp fallback remains available when popups are blocked.
         }
-      } else {
-        whatsappWindow?.close();
       }
 
       setConfirmation({
@@ -445,7 +444,6 @@ export function BookingExperience({
         setDraftError("Your appointment request was saved, but its temporary draft could not be cleared from this browser.");
       }
     } catch (error) {
-      whatsappWindow?.close();
       setBookingError(error instanceof Error ? error.message : "Your appointment request could not be placed.");
     } finally {
       setBookingBusy(false);

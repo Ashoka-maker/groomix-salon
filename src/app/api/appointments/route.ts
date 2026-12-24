@@ -103,37 +103,36 @@ export async function POST(request: Request) {
     p_contact_consent: parsed.data.contactConsent,
     p_request_id: parsed.data.requestId
   };
-  let data: string | null;
-  let error: { code: string; message: string } | null;
-  const serverSupabase = await createSupabaseServerClient();
-  if (serverSupabase) {
-    const { data: { user }, error: authError } = await serverSupabase.auth.getUser();
-    if (authError) {
-      console.error("Could not verify the optional booking session:", authError.message);
-      return NextResponse.json({ error: "Your sign-in session could not be verified. Refresh the page or continue in a private window." }, { status: 503 });
-    }
-
-    if (user?.email_confirmed_at) {
-      const { data: profile, error: profileError } = await serverSupabase
-        .from("profiles")
-        .select("role, active")
-        .eq("id", user.id)
-        .maybeSingle();
-      if (profileError) {
-        console.error("Could not verify the optional booking profile:", profileError.code, profileError.message);
-        return NextResponse.json({ error: "Your account could not be verified for booking. Please try again." }, { status: 503 });
+  let bookingClient = supabase;
+  try {
+    const serverSupabase = await createSupabaseServerClient();
+    if (serverSupabase) {
+      const { data: { user }, error: authError } = await serverSupabase.auth.getUser();
+      if (authError) {
+        console.warn("Optional booking session is invalid or unavailable; continuing as a guest.");
+      } else if (user?.email_confirmed_at) {
+        const { data: profile, error: profileError } = await serverSupabase
+          .from("profiles")
+          .select("role, active")
+          .eq("id", user.id)
+          .maybeSingle();
+        if (profileError) {
+          console.error("Could not verify the optional booking profile:", profileError.code, profileError.message);
+          return NextResponse.json({ error: "Your account could not be verified for booking. Please try again." }, { status: 503 });
+        }
+        if (profile?.active && profile.role === "customer") {
+          bookingClient = serverSupabase;
+        }
       }
-      if (profile?.active && profile.role === "customer") {
-        ({ data, error } = await serverSupabase.rpc("request_appointment", rpcArgs));
-      } else {
-        ({ data, error } = await supabase.rpc("request_appointment", rpcArgs));
-      }
-    } else {
-      ({ data, error } = await supabase.rpc("request_appointment", rpcArgs));
     }
-  } else {
-    ({ data, error } = await supabase.rpc("request_appointment", rpcArgs));
+  } catch (error) {
+    console.warn(
+      "Could not inspect the optional booking session; continuing as a guest.",
+      error instanceof Error ? error.name : "Unknown session error"
+    );
   }
+
+  const { data, error } = await bookingClient.rpc("request_appointment", rpcArgs);
 
   if (error) {
     console.error("Appointment request failed:", error.code, error.message);
