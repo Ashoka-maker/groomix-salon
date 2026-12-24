@@ -81,7 +81,7 @@ export default async function AdminDashboard() {
   const [appointmentsResult, revenueResult] = await Promise.all([
     supabase
       .from("appointments")
-      .select("id, status, starts_at, ends_at, customers(full_name, phone), appointment_items(service_name, unit_price_paise)")
+      .select("id, status, starts_at, ends_at, customers(full_name, phone), guest_booking_contacts(full_name, phone), appointment_items(service_name, unit_price_paise)")
       .or(`status.eq.requested,and(starts_at.gte.${now},status.in.(confirmed,checked_in,in_service)),and(starts_at.gte.${start},starts_at.lt.${end})`)
       .order("starts_at", { ascending: true })
       .limit(200),
@@ -122,11 +122,14 @@ export default async function AdminDashboard() {
           : <div className="overflow-x-auto"><table className="w-full min-w-[850px] text-left"><thead className="bg-[#f8f7f4] text-[9px] uppercase tracking-[.12em] text-[#89877f]"><tr>{["Appointment", "Customer", "Mobile", "Service", "Status", "Owner actions"].map((label) => <th className="px-4 py-3 font-medium" key={label}>{label}</th>)}</tr></thead><tbody>
             {appointments.map((appointment) => {
               const customer = Array.isArray(appointment.customers) ? appointment.customers[0] : appointment.customers;
+              const guest = Array.isArray(appointment.guest_booking_contacts)
+                ? appointment.guest_booking_contacts[0]
+                : appointment.guest_booking_contacts;
               const items = appointment.appointment_items ?? [];
               return <tr key={appointment.id} className="border-t border-black/5 text-xs">
                 <td className="whitespace-nowrap px-4 py-4 text-[#79776f]">{formatAppointmentDateTime(appointment.starts_at)} – {formatTime(appointment.ends_at)}</td>
-                <td className="px-4 py-4 font-medium">{customer?.full_name ?? "Customer record unavailable"}</td>
-                <td className="px-4 py-4 text-[#79776f]">{customer?.phone ? `+91 ${customer.phone}` : "—"}</td>
+                <td className="px-4 py-4 font-medium">{customer?.full_name ?? guest?.full_name ?? "Customer record unavailable"}</td>
+                <td className="px-4 py-4 text-[#79776f]">{customer?.phone || guest?.phone ? `+91 ${customer?.phone ?? guest?.phone}` : "—"}</td>
                 <td className="px-4 py-4">{items.map((item) => item.service_name).join(", ") || "—"}</td>
                 <td className="px-4 py-4"><span className={`rounded-full px-2.5 py-1 text-[9px] ${statusClass[appointment.status] ?? "bg-gray-100"}`}>{appointmentStatusLabel(appointment.status)}</span></td>
                 <td className="px-4 py-4"><AppointmentActions id={appointment.id} status={appointment.status} startsAt={appointment.starts_at} endsAt={appointment.ends_at} /></td>

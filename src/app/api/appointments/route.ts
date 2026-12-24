@@ -1,17 +1,28 @@
 import { z } from "zod";
 import { NextResponse } from "next/server";
 import { getSupabaseConfig } from "@/lib/supabase/config";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isWithinSalonHours } from "@/lib/salon-hours";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 const appointmentRequest = z.object({
   fullName: z.string().trim().min(2).max(120),
-  phone: z.union([z.string().regex(/^[6-9][0-9]{9}$/), z.literal("")]).optional(),
-  email: z.union([z.string().trim().email().max(254), z.literal("")]).optional(),
+  phone: z.string().regex(/^[6-9][0-9]{9}$/),
   serviceSlug: z.string().regex(/^[a-z0-9-]{2,80}$/),
   startsAt: z.string().datetime({ offset: true }),
-  contactConsent: z.literal(true)
+  contactConsent: z.literal(true),
+  requestId: z.string().uuid()
 });
+
+const appointmentStatuses = new Set([
+  "requested",
+  "confirmed",
+  "checked_in",
+  "in_service",
+  "completed",
+  "cancelled",
+  "rejected",
+  "no_show"
+]);
 
 export async function GET() {
   const config = getSupabaseConfig();
@@ -57,41 +68,17 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Online booking is unavailable until Supabase is configured. Please call the salon." }, { status: 503 });
   }
 
-  const supabase = await createSupabaseServerClient();
-  if (!supabase) {
-    return NextResponse.json({ error: "Online booking is unavailable until Supabase is configured." }, { status: 503 });
-  }
-  const { data: { user }, error: authError } = await supabase.auth.getUser();
-  if (authError || !user) {
-    return NextResponse.json({ error: "Sign in with your customer account before requesting an appointment." }, { status: 401 });
-  }
-  const { data: profile, error: profileError } = await supabase
-    .from("profiles")
-    .select("role, active")
-    .eq("id", user.id)
-    .maybeSingle();
-  if (profileError) {
-    console.error("Could not verify appointment customer access:", profileError.code, profileError.message);
-    return NextResponse.json({ error: "Your customer account could not be verified. Please try again." }, { status: 503 });
-  }
-  if (!profile?.active || profile.role !== "customer") {
-    return NextResponse.json({ error: "Only an active customer account can request an appointment." }, { status: 403 });
-  }
-  if (!user.email || !user.email_confirmed_at) {
-    return NextResponse.json({ error: "Verify your email address before requesting an appointment." }, { status: 403 });
-  }
-  if (parsed.data.email && parsed.data.email.toLowerCase() !== user.email.toLowerCase()) {
-    return NextResponse.json({ error: "Use the verified email address on your signed-in customer account." }, { status: 400 });
-  }
-  const contactPhone = parsed.data.phone || null;
-  const contactEmail = user.email.trim().toLowerCase();
+  const { createClient } = await import("@supabase/supabase-js");
+  const supabase = createClient(config.url, config.anonKey, {
+    auth: { persistSession: false, autoRefreshToken: false }
+  });
   const startsAt = new Date(parsed.data.startsAt);
   if (startsAt <= new Date()) {
     return NextResponse.json({ error: "Choose an appointment time in the future." }, { status: 400 });
   }
   const { data: service, error: serviceError } = await supabase
     .from("services")
-    .select("duration_minutes")
+    .select("name, duration_minutes, price_paise")
     .eq("slug", parsed.data.serviceSlug)
     .eq("active", true)
     .eq("price_approved", true)
@@ -107,14 +94,46 @@ export async function POST(request: Request) {
   if (!isWithinSalonHours(startsAt, service.duration_minutes)) {
     return NextResponse.json({ error: "Choose Wednesday to Monday, between 6:00 AM and 9:00 PM India time. Tuesday is closed; the service must finish by 9:00 PM." }, { status: 400 });
   }
-  const { data, error } = await supabase.rpc("request_appointment", {
+  const rpcArgs = {
     p_full_name: parsed.data.fullName,
-    p_phone: contactPhone,
-    p_email: contactEmail,
+    p_phone: parsed.data.phone,
+    p_email: null,
     p_service_slug: parsed.data.serviceSlug,
     p_starts_at: startsAt.toISOString(),
-    p_contact_consent: parsed.data.contactConsent
-  });
+    p_contact_consent: parsed.data.contactConsent,
+    p_request_id: parsed.data.requestId
+  };
+  let data: string | null;
+  let error: { code: string; message: string } | null;
+  const serverSupabase = await createSupabaseServerClient();
+  if (serverSupabase) {
+    const { data: { user }, error: authError } = await serverSupabase.auth.getUser();
+    if (authError) {
+      console.error("Could not verify the optional booking session:", authError.message);
+      return NextResponse.json({ error: "Your sign-in session could not be verified. Refresh the page or continue in a private window." }, { status: 503 });
+    }
+
+    if (user?.email_confirmed_at) {
+      const { data: profile, error: profileError } = await serverSupabase
+        .from("profiles")
+        .select("role, active")
+        .eq("id", user.id)
+        .maybeSingle();
+      if (profileError) {
+        console.error("Could not verify the optional booking profile:", profileError.code, profileError.message);
+        return NextResponse.json({ error: "Your account could not be verified for booking. Please try again." }, { status: 503 });
+      }
+      if (profile?.active && profile.role === "customer") {
+        ({ data, error } = await serverSupabase.rpc("request_appointment", rpcArgs));
+      } else {
+        ({ data, error } = await supabase.rpc("request_appointment", rpcArgs));
+      }
+    } else {
+      ({ data, error } = await supabase.rpc("request_appointment", rpcArgs));
+    }
+  } else {
+    ({ data, error } = await supabase.rpc("request_appointment", rpcArgs));
+  }
 
   if (error) {
     console.error("Appointment request failed:", error.code, error.message);
@@ -126,7 +145,7 @@ export async function POST(request: Request) {
       { error: unavailable
         ? "That time is unavailable or this contact already has an overlapping request. Please choose another time."
         : forbidden
-          ? "This account cannot make that booking. Sign in with an active customer account."
+          ? "This booking request could not be authorized. Please try again or contact the salon."
         : invalid
           ? error.message
         : schemaMissing
@@ -135,9 +154,40 @@ export async function POST(request: Request) {
       { status: unavailable ? 409 : forbidden ? 403 : schemaMissing ? 503 : 400 }
     );
   }
+  if (!data) {
+    console.error("Appointment request returned no appointment reference.");
+    return NextResponse.json({ error: "The salon did not return a saved appointment reference. Please contact the salon before retrying." }, { status: 500 });
+  }
+  const { data: bookingStatus, error: statusError } = await supabase.rpc("get_appointment_request_status", {
+    p_request_id: parsed.data.requestId,
+    p_appointment_id: data
+  });
+  if (statusError) {
+    console.error("Could not load the current appointment request status:", statusError.code, statusError.message);
+    return NextResponse.json({
+      error: `Your booking was saved with reference ${data}, but its current status could not be verified. Retry the same request; it will not create a duplicate.`
+    }, { status: 503 });
+  }
+  if (typeof bookingStatus !== "string" || !appointmentStatuses.has(bookingStatus)) {
+    console.error("Appointment request status RPC returned an unexpected value.");
+    return NextResponse.json({
+      error: `Your booking was saved with reference ${data}, but its current status could not be verified. Retry the same request; it will not create a duplicate.`
+    }, { status: 503 });
+  }
+
+  const message = bookingStatus === "requested"
+    ? "Your appointment request is saved and waiting for salon confirmation."
+    : `This booking reference already exists. Its current status is ${bookingStatus.replace("_", " ")}.`;
   return NextResponse.json({
     appointmentId: data,
-    status: "requested",
-    message: "Your appointment request is with the salon to confirm."
+    status: bookingStatus,
+    message,
+    booking: {
+      fullName: parsed.data.fullName,
+      phone: parsed.data.phone,
+      serviceName: service.name,
+      pricePaise: service.price_paise,
+      startsAt: startsAt.toISOString()
+    }
   }, { status: 201 });
 }

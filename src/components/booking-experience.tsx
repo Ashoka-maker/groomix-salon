@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, Check, Clock3, LoaderCircle, MapPin, ShieldCheck } from "lucide-react";
@@ -28,12 +28,49 @@ type BookingDraft = {
   customRequirements?: string;
 };
 
+type AppointmentStatus = "requested" | "confirmed" | "checked_in" | "in_service" | "completed" | "cancelled" | "rejected" | "no_show";
+
 type BookingConfirmation = {
   appointmentId: string;
+  status: AppointmentStatus;
   serviceName: string;
+  pricePaise: number;
+  fullName: string;
+  phone: string;
   date: string;
   time: string;
+  whatsappHref: string;
+  whatsappOpened: boolean;
 };
+
+const appointmentStatusValues = new Set<string>([
+  "requested",
+  "confirmed",
+  "checked_in",
+  "in_service",
+  "completed",
+  "cancelled",
+  "rejected",
+  "no_show"
+]);
+
+function isAppointmentStatus(value: unknown): value is AppointmentStatus {
+  return typeof value === "string" && appointmentStatusValues.has(value);
+}
+
+function appointmentStatusLabel(status: AppointmentStatus) {
+  const labels: Record<AppointmentStatus, string> = {
+    requested: "Pending owner confirmation",
+    confirmed: "Confirmed",
+    checked_in: "Checked in",
+    in_service: "In service",
+    completed: "Completed",
+    cancelled: "Cancelled",
+    rejected: "Rejected",
+    no_show: "No-show"
+  };
+  return labels[status];
+}
 
 const draftStorageKey = "groomix-booking-draft";
 
@@ -112,21 +149,24 @@ export function BookingExperience({
   const [availabilityError, setAvailabilityError] = useState("");
   const [contactConsent, setContactConsent] = useState(false);
   const [bookingBusy, setBookingBusy] = useState(false);
+  const [bookingSaved, setBookingSaved] = useState(false);
   const [bookingError, setBookingError] = useState("");
-  const [signInRequired, setSignInRequired] = useState(false);
   const [draftError, setDraftError] = useState("");
   const [confirmation, setConfirmation] = useState<BookingConfirmation | null>(null);
+  const bookingSubmitLock = useRef(false);
+  const bookingRequestRef = useRef<{ fingerprint: string; requestId: string } | null>(null);
 
   const selectedService = services.find((item) => item.slug === serviceSlug);
   const selectedSlot = slots.find((slot) => timeValueFormatter.format(new Date(slot)) === selectedTime);
   const canSubmit = Boolean(
-    isAuthenticatedCustomer &&
     selectedService &&
     fullName.trim().length >= 2 &&
+    /^[6-9][0-9]{9}$/.test(phone.trim()) &&
     date &&
     selectedSlot &&
     contactConsent &&
-    !bookingBusy
+    !bookingBusy &&
+    !bookingSaved
   );
 
   useEffect(() => {
@@ -279,7 +319,11 @@ export function BookingExperience({
         throw new Error("The salon did not confirm that your custom request was recorded.");
       }
       setCustomRequestNotice(result.message);
-      sessionStorage.removeItem(draftStorageKey);
+      try {
+        sessionStorage.removeItem(draftStorageKey);
+      } catch {
+        setCustomRequestNotice(`${result.message} Its temporary draft could not be cleared from this browser.`);
+      }
     } catch (error) {
       setCustomRequestError(error instanceof Error ? error.message : "Your custom service request could not be sent.");
     } finally {
@@ -290,11 +334,6 @@ export function BookingExperience({
   async function submitBooking(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBookingError("");
-    setSignInRequired(false);
-    if (!isAuthenticatedCustomer) {
-      continueToSignIn();
-      return;
-    }
     if (!selectedService || !selectedSlot || isSalonDateClosed(date)) {
       setBookingError("Choose an active service, an open date, and an available time.");
       return;
@@ -306,6 +345,25 @@ export function BookingExperience({
       return;
     }
 
+    if (bookingSubmitLock.current) return;
+    bookingSubmitLock.current = true;
+    const fingerprint = JSON.stringify({
+      fullName: fullName.trim(),
+      phone: phone.trim(),
+      serviceSlug,
+      startsAt: startsAt.toISOString()
+    });
+    try {
+      if (bookingRequestRef.current?.fingerprint !== fingerprint) {
+        bookingRequestRef.current = { fingerprint, requestId: crypto.randomUUID() };
+      }
+    } catch {
+      bookingSubmitLock.current = false;
+      setBookingError("Your browser could not prepare a secure request reference. Refresh the page and try again.");
+      return;
+    }
+    const requestId = bookingRequestRef.current.requestId;
+    const whatsappWindow = window.open("about:blank", "_blank");
     setBookingBusy(true);
     try {
       const response = await fetch("/api/appointments", {
@@ -316,33 +374,82 @@ export function BookingExperience({
           phone: phone.trim(),
           serviceSlug,
           startsAt: startsAt.toISOString(),
-          contactConsent
+          contactConsent,
+          requestId
         })
       });
       const result = await response.json();
-      if (response.status === 401) setSignInRequired(true);
       if (!response.ok) throw new Error(result.error ?? "Your appointment request could not be placed.");
       if (typeof result.appointmentId !== "string") {
         throw new Error("The salon did not return a saved appointment reference.");
       }
+      if (!isAppointmentStatus(result.status)) {
+        throw new Error(`Your booking was saved with reference ${result.appointmentId}, but its current status could not be verified. Please retry the same request.`);
+      }
+      if (!result.booking ||
+        result.booking.fullName !== fullName.trim() ||
+        result.booking.phone !== phone.trim() ||
+        typeof result.booking.serviceName !== "string" ||
+        typeof result.booking.pricePaise !== "number") {
+        throw new Error("The salon saved the request but returned incomplete booking details. Contact the salon before retrying.");
+      }
+
+      const dateLabel = new Intl.DateTimeFormat("en-IN", {
+        timeZone: "Asia/Kolkata",
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric"
+      }).format(startsAt);
+      const timeLabel = timeLabelFormatter.format(startsAt);
+      const message = [
+        "GROOMIX booking request",
+        `Customer name: ${result.booking.fullName}`,
+        `Customer mobile number: ${result.booking.phone}`,
+        `Service name: ${result.booking.serviceName}`,
+        `Service price: ${formatPrice(result.booking.pricePaise)}`,
+        `Appointment date: ${dateLabel}`,
+        `Appointment time: ${timeLabel} IST`,
+        `Booking reference ID: ${result.appointmentId}`
+      ].join("\n");
+      const whatsappHref = `https://wa.me/919663427720?${new URLSearchParams({ text: message })}`;
+      let whatsappOpened = false;
+      if (result.status === "requested" && whatsappWindow) {
+        try {
+          whatsappWindow.opener = null;
+          whatsappWindow.location.href = whatsappHref;
+          whatsappOpened = true;
+        } catch {
+          whatsappWindow.close();
+        }
+      } else {
+        whatsappWindow?.close();
+      }
 
       setConfirmation({
         appointmentId: result.appointmentId,
-        serviceName: selectedService.name,
-        date: new Intl.DateTimeFormat("en-IN", {
-          timeZone: "Asia/Kolkata",
-          weekday: "long",
-          day: "numeric",
-          month: "long",
-          year: "numeric"
-        }).format(startsAt),
-        time: timeLabelFormatter.format(startsAt)
+        status: result.status,
+        serviceName: result.booking.serviceName,
+        pricePaise: result.booking.pricePaise,
+        fullName: result.booking.fullName,
+        phone: result.booking.phone,
+        date: dateLabel,
+        time: timeLabel,
+        whatsappHref,
+        whatsappOpened
       });
-      sessionStorage.removeItem(draftStorageKey);
+      setBookingSaved(true);
+      try {
+        sessionStorage.removeItem(draftStorageKey);
+      } catch {
+        setDraftError("Your appointment request was saved, but its temporary draft could not be cleared from this browser.");
+      }
     } catch (error) {
+      whatsappWindow?.close();
       setBookingError(error instanceof Error ? error.message : "Your appointment request could not be placed.");
     } finally {
       setBookingBusy(false);
+      bookingSubmitLock.current = false;
     }
   }
 
@@ -457,7 +564,7 @@ export function BookingExperience({
                   <input id="custom-contact-name" required minLength={2} maxLength={120} autoComplete="name" value={fullName} onChange={(event) => setFullName(event.target.value)} placeholder="Your name" className={inputClassName} />
                 </label>
                 <label htmlFor="custom-contact-phone" className="block text-sm font-semibold text-[#302e29]">
-                  Mobile number <span className="font-normal text-[#625f58]">(optional)</span>
+                  Mobile number
                   <input id="custom-contact-phone" type="tel" inputMode="numeric" pattern="[6-9][0-9]{9}" maxLength={10} value={phone} onChange={(event) => setPhone(event.target.value.replace(/\D/g, "").slice(0, 10))} placeholder="10-digit Indian mobile" className={inputClassName} />
                 </label>
               </div>
@@ -553,7 +660,7 @@ export function BookingExperience({
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#191917] text-sm font-semibold text-[#e1c98e]">3</span>
                 <div className="min-w-0">
                   <h2 id="details-heading" className="serif text-2xl sm:text-3xl">Your details</h2>
-                  <p className="mt-1 text-sm text-[#625f58]">Your verified account email will be attached to this request.</p>
+                  <p className="mt-1 text-sm text-[#625f58]">Enter your name and mobile number so the salon can follow up.</p>
                 </div>
               </div>
 
@@ -573,11 +680,12 @@ export function BookingExperience({
                   />
                 </label>
                 <label htmlFor="booking-phone" className="block text-sm font-semibold text-[#302e29]">
-                  Mobile number <span className="font-normal text-[#625f58]">(optional)</span>
+                  Mobile number
                   <input
                     id="booking-phone"
                     autoComplete="tel-national"
                     type="tel"
+                    required
                     inputMode="numeric"
                     pattern="[6-9][0-9]{9}"
                     maxLength={10}
@@ -588,20 +696,6 @@ export function BookingExperience({
                   />
                 </label>
               </div>
-
-              {isAuthenticatedCustomer && customerEmail ? (
-                <p className="mt-4 break-all rounded-sm border border-[#d6d0c4] bg-white px-4 py-3 text-sm text-[#302e29]">
-                  Signed in as <strong>{customerEmail}</strong>
-                </p>
-              ) : (
-                <div className="mt-4 rounded-sm border border-[#c9a96e] bg-[#f2ead9] p-4" role="status">
-                  <p className="font-semibold text-[#302e29]">Sign in is required to request an appointment.</p>
-                  <p className="mt-1 text-sm leading-5 text-[#625f58]">Your booking details will be saved and restored when you return.</p>
-                  <button type="button" onClick={continueToSignIn} className="mt-3 inline-flex min-h-11 items-center justify-center gap-2 rounded-sm bg-[#191917] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#35332e] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9b793e]">
-                    Sign in to continue <ArrowRight size={16} />
-                  </button>
-                </div>
-              )}
 
               <label className="mt-4 flex min-h-12 items-start gap-3 rounded-sm border border-[#d6d0c4] bg-white p-3 text-sm leading-5 text-[#302e29]">
                 <input
@@ -615,10 +709,16 @@ export function BookingExperience({
               </label>
             </section>
 
-            {(bookingError || signInRequired || draftError) && (
-              <div role="alert" className="rounded-sm border border-red-300 bg-red-50 p-4 text-sm leading-5 text-red-800">
-                {bookingError || (signInRequired ? "Your session has expired. Sign in again to continue with this booking." : draftError)}
-                {(signInRequired || draftError) && <button type="button" onClick={continueToSignIn} className="ml-2 inline min-h-11 font-semibold underline underline-offset-2">Sign in</button>}
+            {(bookingError || draftError) && (
+              <div
+                role="alert"
+                className={`rounded-sm border p-4 text-sm leading-5 ${
+                  confirmation && !bookingError
+                    ? "border-amber-300 bg-amber-50 text-amber-900"
+                    : "border-red-300 bg-red-50 text-red-800"
+                }`}
+              >
+                {bookingError || draftError}
               </div>
             )}
 
@@ -662,17 +762,31 @@ export function BookingExperience({
             ) : confirmation ? (
               <section aria-live="polite" className="rounded-sm border border-green-300 bg-green-50 p-5 text-[#173b25] sm:p-6">
                 <Check size={24} className="text-green-700" />
-                <h2 className="serif mt-3 text-2xl">Request received.</h2>
-                <p className="mt-2 text-sm leading-5">Your appointment request is waiting for salon confirmation. No payment was taken.</p>
+                <h2 className="serif mt-3 text-2xl">
+                  {confirmation.status === "requested" ? "Request received." : appointmentStatusLabel(confirmation.status)}
+                </h2>
+                {confirmation.status === "requested" ? (
+                  <p className="mt-2 text-sm leading-5">Your appointment request is saved and waiting for salon confirmation. To notify the salon, review the prefilled WhatsApp message and press Send. It has not been sent automatically.</p>
+                ) : (
+                  <p className="mt-2 text-sm leading-5">This request reference was not submitted again. The current booking status shown above was retrieved from the salon record.</p>
+                )}
                 <dl className="mt-4 space-y-2 border-t border-green-200 pt-4 text-sm">
+                  <div><dt className="inline font-semibold">Customer: </dt><dd className="inline">{confirmation.fullName} · +91 {confirmation.phone}</dd></div>
                   <div><dt className="inline font-semibold">Service: </dt><dd className="inline">{confirmation.serviceName}</dd></div>
+                  <div><dt className="inline font-semibold">Price: </dt><dd className="inline">{formatPrice(confirmation.pricePaise)}</dd></div>
                   <div><dt className="inline font-semibold">Date: </dt><dd className="inline">{confirmation.date}</dd></div>
                   <div><dt className="inline font-semibold">Time: </dt><dd className="inline">{confirmation.time} IST</dd></div>
                   <div className="break-all"><dt className="inline font-semibold">Reference: </dt><dd className="inline">{confirmation.appointmentId}</dd></div>
                 </dl>
-                <Link href="/customer" className="mt-5 inline-flex min-h-11 items-center justify-center rounded-sm bg-[#191917] px-4 py-3 text-sm font-semibold text-white hover:bg-[#35332e]">
+                {confirmation.status === "requested" && <>
+                  {!confirmation.whatsappOpened && <p role="status" className="mt-3 text-xs leading-5 text-amber-800">WhatsApp could not be opened automatically. Use the button below to continue.</p>}
+                  <a href={confirmation.whatsappHref} target="_blank" rel="noopener noreferrer" className="mt-4 inline-flex min-h-11 w-full items-center justify-center rounded-sm bg-[#168b57] px-4 py-3 text-sm font-semibold text-white hover:bg-[#117548]">
+                    Open WhatsApp and press Send
+                  </a>
+                </>}
+                {isAuthenticatedCustomer && <Link href="/customer" className="mt-5 inline-flex min-h-11 items-center justify-center rounded-sm bg-[#191917] px-4 py-3 text-sm font-semibold text-white hover:bg-[#35332e]">
                   View my appointments
-                </Link>
+                </Link>}
               </section>
             ) : (
               <section className="rounded-sm border border-white/10 bg-white/[.04] p-5 text-sm leading-6 text-white/70">

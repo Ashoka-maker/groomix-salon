@@ -1,6 +1,6 @@
 # GROOMIX — Men's Grooming Salon
 
-A single-location men's grooming salon website in Hyderabad, India. GROOMIX's tagline is “Look Sharp. Feel Confident.” The public menu and booking request use Supabase when configured. Customer and staff access use verified email Magic Links, customer appointment history, a staff-only live appointments page, and database-guarded appointment status changes are implemented. Phone is optional contact information only. Payment, WhatsApp, billing/POS, CRM search and reports are not enabled.
+A single-location men's grooming salon website in Hyderabad, India. GROOMIX's tagline is “Look Sharp. Feel Confident.” The public menu and appointment requests use Supabase when configured. Guests can book with a name and mobile number without an account; signed-in customers keep account-linked appointment history and cancellation. Staff access uses verified email Magic Links, and appointment status changes are database-guarded. WhatsApp click-to-chat opens a prefilled message after a booking is saved, but the customer must press Send. Payment, billing/POS, CRM search and reports are not enabled.
 
 The provided salon contact is Ashoka: `9663427720`, `ashoka6031@gmail.com`, Instagram `@ashoka.555555`. The exact street address has not been provided and remains clearly marked as pending confirmation. Business hours are Wednesday–Monday, 6:00 AM–9:00 PM India time; Tuesday is closed.
 
@@ -45,10 +45,12 @@ This repository has **not** been tested against your Supabase project. Live feat
    - `supabase/migrations/202612220003_booking_interval_completion_guard.sql`
    - `supabase/migrations/202612220004_reschedule_interval_guard.sql`
    - `supabase/migrations/202612240001_custom_service_requests_and_service_menu.sql`
+   - `supabase/migrations/202612240002_login_free_booking_and_guest_contacts.sql`
+   - `supabase/migrations/202612240003_booking_request_idempotency.sql`
 
    Never replay or replace an applied migration. Migration `202612240001` idempotently adds the new introductory services only when neither their name nor slug already exists, and creates the customer custom-request and owner-review workflow. It does not update existing service rows. Apply and test pending migrations in a staging project first.
 4. Migration `202612120001_hours_services_feedback.sql` adds service categories and owner price approval, and enables private customer feedback, moderation, review display and cancellation. It marks existing service prices unapproved. Sign in as owner/admin, review the service menu, and explicitly approve and activate services before online booking is available.
-5. In **Authentication → Providers**, enable Email sign-in and configure the email provider to send a Magic Link using the `{{ .ConfirmationURL }}` template variable. Keep email confirmation enabled. In **Authentication → URL Configuration**, set the production Site URL and allow the production `/auth/callback` URL described above. No phone/SMS provider or Twilio configuration is used.
+5. Owner/staff authentication uses Supabase email Magic Links. Keep email confirmation enabled and allow the production `/auth/callback` URL in **Authentication → URL Configuration**. Public appointment booking does not use customer authentication or email confirmation. No phone/SMS provider or Twilio configuration is used.
 6. Appointment availability is salon-wide: one appointment at a time across the salon. No barber accounts or barber records are required for online booking.
 7. To provision the first owner, register and verify their email through `/register`, then run this trusted-owner SQL in the Supabase SQL Editor using that user’s auth UUID:
 
@@ -59,27 +61,29 @@ This repository has **not** been tested against your Supabase project. Live feat
    ```
 
    Find the verified UUID in **Authentication → Users**. Use owner-controlled, trusted provisioning for all staff roles; public registration can only create customer accounts.
-8. Restart the Next.js server after setting `.env.local`. Try `/register` and `/login` with an email address on a staging project. Confirm new-customer profile creation after following a verified Magic Link, then confirm a test appointment appears in Supabase, sign in at `/admin/login` with the provisioned staff email, approve services, and test appointment cancel/confirm/complete, custom service review, and feedback moderation on staging.
+8. Restart the Next.js server after setting `.env.local`. On staging, submit a public booking with a name and mobile number, confirm it appears in Supabase and its time becomes unavailable, then verify the WhatsApp click-to-chat message is prefilled and requires a manual Send. Sign in at `/admin/login` with the provisioned staff email and test confirm/reject/cancel/reschedule/complete, custom service review, and feedback moderation.
 
-Existing phone-only Auth users must have a confirmed email identity before they can use email sign-in. Confirm staff emails and provision each trusted staff role by the matching Auth user UUID; public registration cannot grant staff access.
+Staff must have a verified email identity to use the admin dashboard. Provision each trusted staff role by the matching Auth user UUID; public appointment requests do not create or grant customer or staff login accounts.
 
 ## What is live after configuration
 
 - Active service names, descriptions, duration and prices are read from `public.services`.
-- Appointment requests are server-validated and inserted through `request_appointment`. Customer contact details and the requested service snapshot are saved with the appointment. The database serializes requests, checks salon hours, enforces per-customer request limits and prevents barber overlap.
-- Customer registration, customer login, and owner/staff login use Supabase Magic Links. The `/auth/callback` route exchanges the verified code for an SSR session, then checks the verified email and active customer or staff profile before redirecting. Booking return paths are same-origin validated and preserved through authentication.
-- Phone numbers are optional salon contact details and are not used to authenticate.
+- Appointment requests are server-validated and inserted through `request_appointment`. Signed-in customers with an active customer profile keep account-linked appointments; otherwise, guest name/mobile details are stored separately from customer profiles. Migration `202612240003` persists request IDs for both paths in a private ledger, backfills existing guest request IDs, and returns the actual appointment status on retries without storing guest contact details in the ledger. The database serializes requests, checks salon hours, enforces per-mobile request limits and prevents salon-wide overlap.
+- Owner/staff login uses Supabase Magic Links. The `/auth/callback` route exchanges the verified code for an SSR session, then checks the verified email and active staff profile before redirecting. Public appointment booking does not require customer registration or sign-in.
+- Public appointment requests use the narrowly validated `request_appointment` database function. Signed-in customers use their verified session; guests and non-customer users use the public anon key. Guest contact details are stored separately from customer profiles and are visible only to salon staff through RLS. A database exclusion constraint prevents overlapping reserving appointments; rejected, cancelled and completed appointments do not reserve capacity.
+- After a booking is saved, the browser opens a prefilled WhatsApp click-to-chat message for the salon. The customer must manually press Send; the website does not send WhatsApp messages automatically.
+- A 10-digit Indian mobile number is required for a public booking so the salon can contact the customer; it is not used to authenticate.
 - Customer feedback is submitted only against the signed-in customer’s completed appointment. Duplicate submissions are blocked by the database unique constraint; feedback remains private until staff approve it. Public average ratings include approved completed-appointment feedback only.
 - Online booking enforces Wednesday through Monday, 6:00 AM–9:00 PM Asia/Kolkata, in the UI, API and database. Tuesdays are closed; the service must finish before closing.
 - Service categories and prices are managed in the owner/admin dashboard. New prices require explicit approval before a service is publicly listed or bookable.
 - Customers can submit custom service requests separately from appointment booking. Owners/admins must review the request and set an approved price and duration; approval does not create or confirm an appointment.
-- The admin page requires an authenticated `owner`, `admin`, or `receptionist` profile. It reads today’s appointments and paid invoices. Confirm/cancel/complete is checked by a database role-guarded function and written to `audit_logs`.
+- The admin page requires an authenticated `owner`, `admin`, or `receptionist` profile. It reads today’s appointments and paid invoices. Confirm/reject/cancel/reschedule/complete is checked by database role-guarded functions and written to `audit_logs`.
 - No success message is shown for an appointment unless the API returns a saved appointment ID.
 
 When Supabase URL/key or required migrations are absent, booking returns an unavailable response and account/dashboard pages show setup states without fictional customer or appointment records. Example service prices in the public menu are explicitly labelled illustrative until services load from Supabase.
 
 ## Not connected / not yet implemented
 
-- Razorpay and WhatsApp are intentionally not configured or called. No payment is taken and no outbound message is sent. The database stores appointment-specific contact consent; it does not mark WhatsApp consent or marketing opt-in.
+- No payment is taken online. WhatsApp is opened only through the official click-to-chat link after a successful save; the customer must manually press Send. The database stores appointment-specific contact consent; it does not mark WhatsApp or marketing consent.
 - CRM search/segmentation, POS and billing creation, coupon redemption, loyalty rewards, customer feedback, complaints, automated follow-ups, reports, staff attendance management, and customer profile editing are later stages.
 - Configure real salon contact details, service prices, barbers, hours, and image usage rights before launch. Visible contact details and brand testimonials remain illustrative website content.
