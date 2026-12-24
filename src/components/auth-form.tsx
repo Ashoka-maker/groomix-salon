@@ -1,7 +1,6 @@
 "use client";
 
 import { FormEvent, useState } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, LoaderCircle } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
@@ -9,11 +8,18 @@ import { BrandLogo } from "@/components/brand-logo";
 
 type AuthMode = "login" | "register" | "admin";
 
-export function AuthForm({ mode, nextPath }: { mode: AuthMode; nextPath?: string }) {
-  const router = useRouter();
+export function AuthForm({
+  mode,
+  nextPath,
+  callbackError
+}: {
+  mode: AuthMode;
+  nextPath?: string;
+  callbackError?: string;
+}) {
   const supabaseConfigured = Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL &&
     (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY));
-  const [codeSent, setCodeSent] = useState(false);
+  const [linkSent, setLinkSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -23,8 +29,11 @@ export function AuthForm({ mode, nextPath }: { mode: AuthMode; nextPath?: string
   const isRegister = mode === "register";
   const isAdmin = mode === "admin";
   const heading = isAdmin ? "Salon team sign in." : isRegister ? "Make yourself at home." : "Welcome back.";
-
-  async function resendCode() {
+  const requestedDestination = getSafeNextPath(nextPath);
+  const destination = isAdmin
+    ? (requestedDestination && isAdminPath(requestedDestination) ? requestedDestination : "/admin")
+    : (requestedDestination && !isAdminPath(requestedDestination) ? requestedDestination : "/customer");
+  async function sendMagicLink(toEmail: string, fullName = registrationName) {
     setError("");
     setNotice("");
     const supabase = createSupabaseBrowserClient();
@@ -32,19 +41,27 @@ export function AuthForm({ mode, nextPath }: { mode: AuthMode; nextPath?: string
       setError("Supabase is not configured. Add your project URL and anon/publishable key to .env.local, then restart the app.");
       return;
     }
+
     setBusy(true);
     try {
+      const callbackUrl = new URL("/auth/callback", window.location.origin);
+      callbackUrl.searchParams.set("next", destination);
+      callbackUrl.searchParams.set("area", isAdmin ? "staff" : "customer");
       const { error: sendError } = await supabase.auth.signInWithOtp({
-        email,
+        email: toEmail,
         options: {
           shouldCreateUser: isRegister && !isAdmin,
-          ...(isRegister ? { data: { full_name: registrationName } } : {})
+          emailRedirectTo: callbackUrl.toString(),
+          ...(isRegister ? { data: { full_name: fullName } } : {})
         }
       });
       if (sendError) throw getOtpRequestError(sendError, isRegister);
-      setNotice(`A new verification code was requested for ${email}. Check your inbox and spam folder.`);
+      setEmail(toEmail);
+      setRegistrationName(fullName);
+      setLinkSent(true);
+      setNotice(`A secure sign-in link was sent to ${toEmail}. Open it in this browser to continue.`);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "The code could not be resent. Please try again.");
+      setError(caught instanceof Error ? caught.message : "The sign-in link could not be sent. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -56,89 +73,16 @@ export function AuthForm({ mode, nextPath }: { mode: AuthMode; nextPath?: string
     setNotice("");
     const formData = new FormData(event.currentTarget);
     const fullName = String(formData.get("fullName") ?? "").trim();
-    let enteredEmail = email;
-    if (!codeSent) {
-      enteredEmail = String(formData.get("email") ?? "").trim().toLowerCase();
-      if (!zEmailIsValid(enteredEmail)) {
-        setError("Enter a valid email address, such as name@example.com.");
-        return;
-      }
-      if (isRegister && fullName.length < 2) {
-        setError("Enter your name so we can create your customer profile.");
-        return;
-      }
-    }
-
-    const supabase = createSupabaseBrowserClient();
-    if (!supabase) {
-      setError("Supabase is not configured. Add your project URL and anon/publishable key to .env.local, then restart the app.");
+    const enteredEmail = String(formData.get("email") ?? "").trim().toLowerCase();
+    if (!zEmailIsValid(enteredEmail)) {
+      setError("Enter a valid email address, such as name@example.com.");
       return;
     }
-    setBusy(true);
-    try {
-      if (!codeSent) {
-        const { error: sendError } = await supabase.auth.signInWithOtp({
-          email: enteredEmail,
-          options: {
-            shouldCreateUser: isRegister && !isAdmin,
-            ...(isRegister ? { data: { full_name: fullName } } : {})
-          }
-        });
-        if (sendError) throw getOtpRequestError(sendError, isRegister);
-        setEmail(enteredEmail);
-        setRegistrationName(fullName);
-        setCodeSent(true);
-        setNotice(`A verification code was requested for ${enteredEmail}. Check your inbox and spam folder.`);
-        return;
-      }
-
-      const token = String(formData.get("token") ?? "").trim();
-      if (!/^[0-9]{4,12}$/.test(token)) {
-        setError("Enter the verification code from your email.");
-        return;
-      }
-
-      const { data, error: verifyError } = await supabase.auth.verifyOtp({
-        email,
-        token,
-        type: "email"
-      });
-      if (verifyError) {
-        const code = "code" in verifyError ? String(verifyError.code) : "";
-        const message = verifyError.message.toLowerCase();
-        if (code === "otp_expired" || message.includes("expired") || message.includes("invalid") || message.includes("token has expired")) {
-          setError("That code is invalid or has expired. Request a new email code and try again.");
-          return;
-        }
-        throw verifyError;
-      }
-      if (!data.user) throw new Error("The verification completed without a customer account.");
-
-      const { data: profile, error: profileError } = await supabase
-        .from("profiles")
-        .select("role, active")
-        .eq("id", data.user.id)
-        .maybeSingle();
-      if (profileError) throw profileError;
-
-      const permitted = profile?.active && (isAdmin
-        ? ["owner", "admin", "receptionist"].includes(profile.role)
-        : profile.role === "customer");
-      if (!permitted) {
-        await supabase.auth.signOut();
-        throw new Error(isAdmin
-          ? "This verified account does not have salon staff access. Ask the owner to provision your role."
-          : "This account is not a customer account. Use the salon team sign-in if you are staff.");
-      }
-
-      const safeNext = getSafeNextPath(nextPath);
-      router.replace(isAdmin ? "/admin" : safeNext ?? "/customer");
-      router.refresh();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Something went wrong. Please try again.");
-    } finally {
-      setBusy(false);
+    if (isRegister && fullName.length < 2) {
+      setError("Enter your name so we can create your customer profile.");
+      return;
     }
+    await sendMagicLink(enteredEmail, fullName);
   }
 
   const authSwitchPath = isRegister ? "/login" : "/register";
@@ -163,28 +107,31 @@ export function AuthForm({ mode, nextPath }: { mode: AuthMode; nextPath?: string
         Supabase is not configured in this environment. Add the project URL and anon/publishable key to `.env.local`, then restart the app.
       </div>}
       <div className="mt-5 border border-[#e7e1d4] bg-[#faf9f6] px-3 py-2 text-[10px] leading-5 text-[#77746c]">
-        Email code delivery depends on your Supabase Auth email provider and email template settings.
+        We&apos;ll email you a secure sign-in link. Your email must be verified before your customer account can be used.
       </div>
-      <form className="mt-6 space-y-4" onSubmit={handleSubmit}>
-        {isRegister && !codeSent && <label className="block text-[9px] uppercase tracking-[.15em]">Your name
+      {callbackError && <p role="alert" className="mt-4 text-xs leading-5 text-red-700">{getCallbackErrorMessage(callbackError)}</p>}
+      {!linkSent ? <form className="mt-6 space-y-4" onSubmit={handleSubmit}>
+        {isRegister && <label className="block text-[9px] uppercase tracking-[.15em]">Your name
           <input name="fullName" required minLength={2} maxLength={120} autoComplete="name" value={registrationName} onChange={(event) => setRegistrationName(event.target.value)} className="mt-2 block w-full border border-black/15 px-4 py-3 text-sm normal-case tracking-normal outline-none focus:border-[#b99a61]" />
         </label>}
-        {!codeSent ? <label className="block text-[9px] uppercase tracking-[.15em]">Email address
+        <label className="block text-[9px] uppercase tracking-[.15em]">Email address
           <input name="email" type="email" required autoComplete="email" maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} className="mt-2 block w-full border border-black/15 px-4 py-3 text-sm normal-case tracking-normal outline-none focus:border-[#b99a61]" placeholder="you@example.com" />
-        </label> : <>
-          <div className="text-xs text-[#79776f]">Code requested for {email}. <button type="button" onClick={() => { setCodeSent(false); setNotice(""); setError(""); }} className="underline underline-offset-2">Change email</button></div>
-          <label className="block text-[9px] uppercase tracking-[.15em]">One-time code
-            <input name="token" required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{4,12}" maxLength={12} className="mt-2 block w-full border border-black/15 px-4 py-3 text-sm tracking-[.2em] outline-none focus:border-[#b99a61]" placeholder="Enter email code" />
-          </label>
-        </>}
+        </label>
         {error && <p role="alert" className="text-xs leading-5 text-red-700">{error}</p>}
-        {notice && <p role="status" className="text-xs leading-5 text-[#756039]">{notice}</p>}
-        {codeSent && <button type="button" disabled={busy} onClick={resendCode} className="text-xs underline underline-offset-2 disabled:opacity-50">Resend email code</button>}
         <button disabled={busy} className="w-full bg-[#171715] py-4 text-[10px] font-bold uppercase tracking-[.15em] text-white transition hover:bg-[#36342f] disabled:cursor-wait disabled:opacity-60">
-          {busy ? <><LoaderCircle size={14} className="mr-2 inline animate-spin" /> Please wait</> : codeSent ? "Verify and continue" : "Send one-time code"}
+          {busy ? <><LoaderCircle size={14} className="mr-2 inline animate-spin" /> Please wait</> : "Email me a sign-in link"}
           {!busy && <ArrowRight size={14} className="ml-3 inline" />}
         </button>
-      </form>
+      </form> : <div className="mt-6 space-y-4">
+        <p role="status" className="break-words text-sm leading-6 text-[#302e29]">{notice}</p>
+        {error && <p role="alert" className="text-xs leading-5 text-red-700">{error}</p>}
+        <button type="button" disabled={busy} onClick={() => void sendMagicLink(email)} className="min-h-11 text-xs underline underline-offset-2 disabled:opacity-50">
+          {busy ? "Sending…" : "Resend sign-in link"}
+        </button>
+        <button type="button" onClick={() => { setLinkSent(false); setNotice(""); setError(""); }} className="ml-4 min-h-11 text-xs underline underline-offset-2">
+          Change email
+        </button>
+      </div>}
       <div className="mt-6 border-t border-black/10 pt-5 text-xs leading-6 text-[#79776f]">
         {isAdmin ? <Link href="/login" className="underline underline-offset-2">Customer sign in</Link> : isRegister
           ? <>Already have an account? <Link href={authSwitchHref} className="underline underline-offset-2">Sign in</Link></>
@@ -206,10 +153,21 @@ function getSafeNextPath(requestedNext: string | undefined) {
   }
 }
 
+function isAdminPath(path: string) {
+  return path === "/admin" || path.startsWith("/admin/");
+}
+
+function getCallbackErrorMessage(reason: string) {
+  if (reason === "profile") return "Your verified email could not be linked to a customer profile. Please contact the salon for help.";
+  if (reason === "role") return "This account does not have access to this sign-in area.";
+  if (reason === "verification") return "Your email verification could not be confirmed. Open a fresh sign-in link from your inbox.";
+  return "This sign-in link is invalid or expired. Request a new link and open it on this device.";
+}
+
 function getOtpRequestError(error: Error, isRegister: boolean) {
   if (isRegister && error.message.toLowerCase().includes("signups not allowed for otp")) {
     return new Error(
-      "Supabase rejected new-customer OTP registration for the project configured in this app. Confirm that sign-ups are enabled for that exact project; email confirmation can remain enabled."
+      "Supabase rejected customer registration for the project configured in this app. Confirm sign-ups are enabled for that project; email confirmation can remain enabled."
     );
   }
   return error;

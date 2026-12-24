@@ -141,7 +141,10 @@ export default async function AdminDashboard() {
         <span>Signed in as {profile.full_name} · {profile.role}</span>
         <Link href="/admin/customers" className="underline underline-offset-2">Customer CRM is not part of this stage</Link>
       </div>
-      <AdminManagement canManageServices={["owner", "admin"].includes(profile.role)} />
+      <AdminManagement
+        canManageServices={["owner", "admin"].includes(profile.role)}
+        canReviewCustomRequests={profile.role === "owner"}
+      />
     </div>
   </main>;
 }

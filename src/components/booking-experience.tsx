@@ -23,6 +23,9 @@ type BookingDraft = {
   date: string;
   time: string;
   contactConsent: boolean;
+  customRequest?: boolean;
+  customServiceName?: string;
+  customRequirements?: string;
 };
 
 type BookingConfirmation = {
@@ -66,19 +69,24 @@ function isBookingDraft(value: unknown): value is BookingDraft {
     typeof draft.serviceSlug === "string" &&
     typeof draft.date === "string" &&
     typeof draft.time === "string" &&
-    typeof draft.contactConsent === "boolean";
+    typeof draft.contactConsent === "boolean" &&
+    (draft.customRequest === undefined || typeof draft.customRequest === "boolean") &&
+    (draft.customServiceName === undefined || typeof draft.customServiceName === "string") &&
+    (draft.customRequirements === undefined || typeof draft.customRequirements === "string");
 }
 
 export function BookingExperience({
   initialServiceSlug,
   initialDate,
   initialTime,
+  initialCustomRequest,
   isAuthenticatedCustomer,
   customerEmail
 }: {
   initialServiceSlug: string;
   initialDate: string;
   initialTime: string;
+  initialCustomRequest: boolean;
   isAuthenticatedCustomer: boolean;
   customerEmail: string | null;
 }) {
@@ -87,6 +95,12 @@ export function BookingExperience({
   const [servicesBusy, setServicesBusy] = useState(true);
   const [servicesError, setServicesError] = useState("");
   const [serviceSlug, setServiceSlug] = useState(initialServiceSlug);
+  const [isCustomRequest, setIsCustomRequest] = useState(initialCustomRequest);
+  const [customServiceName, setCustomServiceName] = useState("");
+  const [customRequirements, setCustomRequirements] = useState("");
+  const [customRequestBusy, setCustomRequestBusy] = useState(false);
+  const [customRequestError, setCustomRequestError] = useState("");
+  const [customRequestNotice, setCustomRequestNotice] = useState("");
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [date, setDate] = useState(initialDate);
@@ -133,13 +147,16 @@ export function BookingExperience({
           setDate(parsed.date || today);
           setSelectedTime(parsed.time);
           setContactConsent(parsed.contactConsent);
+          setIsCustomRequest(parsed.customRequest ?? initialCustomRequest);
+          setCustomServiceName(parsed.customServiceName ?? "");
+          setCustomRequirements(parsed.customRequirements ?? "");
         }
         sessionStorage.removeItem(draftStorageKey);
       }
     } catch {
       setDraftError("Your saved booking details could not be restored. Please review the form before continuing.");
     }
-  }, [initialDate, initialServiceSlug, initialTime]);
+  }, [initialCustomRequest, initialDate, initialServiceSlug, initialTime]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -205,7 +222,17 @@ export function BookingExperience({
   }, [date, serviceSlug]);
 
   function currentDraft(): BookingDraft {
-    return { fullName, phone, serviceSlug, date, time: selectedTime, contactConsent };
+    return {
+      fullName,
+      phone,
+      serviceSlug,
+      date,
+      time: selectedTime,
+      contactConsent,
+      customRequest: isCustomRequest,
+      customServiceName,
+      customRequirements
+    };
   }
 
   function continueToSignIn() {
@@ -221,8 +248,43 @@ export function BookingExperience({
     if (serviceSlug) bookingParams.set("service", serviceSlug);
     if (date) bookingParams.set("date", date);
     if (selectedTime) bookingParams.set("time", selectedTime);
+    if (isCustomRequest) bookingParams.set("custom", "1");
     const returnPath = bookingParams.size ? `/book?${bookingParams}` : "/book";
     router.push(`/login?next=${encodeURIComponent(returnPath)}`);
+  }
+
+  async function submitCustomRequest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setCustomRequestError("");
+    setCustomRequestNotice("");
+    if (!isAuthenticatedCustomer) {
+      continueToSignIn();
+      return;
+    }
+    setCustomRequestBusy(true);
+    try {
+      const response = await fetch("/api/customer/custom-service-requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          serviceName: customServiceName,
+          requirements: customRequirements,
+          contactName: fullName,
+          contactPhone: phone.trim()
+        })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? "Your custom service request could not be sent.");
+      if (result.status !== "pending" || typeof result.requestId !== "string") {
+        throw new Error("The salon did not confirm that your custom request was recorded.");
+      }
+      setCustomRequestNotice(result.message);
+      sessionStorage.removeItem(draftStorageKey);
+    } catch (error) {
+      setCustomRequestError(error instanceof Error ? error.message : "Your custom service request could not be sent.");
+    } finally {
+      setCustomRequestBusy(false);
+    }
   }
 
   async function submitBooking(event: FormEvent<HTMLFormElement>) {
@@ -310,7 +372,7 @@ export function BookingExperience({
         </div>
 
         <div className="mx-auto mt-8 grid max-w-6xl gap-6 lg:mt-12 lg:grid-cols-[minmax(0,1.55fr)_minmax(280px,.8fr)] lg:items-start lg:gap-8">
-          <form onSubmit={submitBooking} className="min-w-0 space-y-5">
+          <form onSubmit={isCustomRequest ? submitCustomRequest : submitBooking} className="min-w-0 space-y-5">
             <section aria-labelledby="service-heading" className="scroll-mt-6 rounded-sm border border-black/5 bg-[#f7f5ef] p-4 text-[#191917] shadow-xl sm:p-6">
               <div className="flex items-start gap-3">
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#191917] text-sm font-semibold text-[#e1c98e]">1</span>
@@ -336,6 +398,7 @@ export function BookingExperience({
                         onClick={() => {
                           setServiceSlug(item.slug);
                           setSelectedTime("");
+                          setIsCustomRequest(false);
                         }}
                         className={`min-h-[112px] min-w-0 rounded-sm border p-4 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9b793e] ${
                           selected
@@ -359,8 +422,61 @@ export function BookingExperience({
               ) : (
                 <p className="mt-5 rounded-sm border border-[#d6d0c4] bg-white p-4 text-sm text-[#625f58]">No bookable services are available right now. Please contact the salon.</p>
               )}
+              <button
+                type="button"
+                aria-pressed={isCustomRequest}
+                onClick={() => {
+                  setIsCustomRequest((current) => !current);
+                  setCustomRequestError("");
+                  setCustomRequestNotice("");
+                }}
+                className={`mt-4 min-h-11 w-full rounded-sm border px-4 py-3 text-left text-sm font-semibold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9b793e] ${
+                  isCustomRequest ? "border-[#9b793e] bg-[#efe6d3] text-[#302e29]" : "border-dashed border-[#ad905b] bg-white text-[#705b36] hover:bg-[#f8f4eb]"
+                }`}
+              >
+                {isCustomRequest ? "Selected: Request a custom service" : "Looking for something different? Request a Custom Service"}
+              </button>
             </section>
 
+            {isCustomRequest ? <section aria-labelledby="custom-service-heading" className="scroll-mt-6 space-y-4 rounded-sm border border-black/5 bg-[#f7f5ef] p-4 text-[#191917] shadow-xl sm:p-6">
+              <div>
+                <h2 id="custom-service-heading" className="serif text-2xl sm:text-3xl">Request a custom service</h2>
+                <p className="mt-2 text-sm leading-6 text-[#625f58]">Tell us what you have in mind. The salon owner will review it and confirm any price and duration with you before a booking can be made.</p>
+              </div>
+              <label htmlFor="custom-service-name" className="block text-sm font-semibold text-[#302e29]">
+                Service you want
+                <input id="custom-service-name" required minLength={2} maxLength={120} value={customServiceName} onChange={(event) => setCustomServiceName(event.target.value)} placeholder="Describe the service" className={inputClassName} />
+              </label>
+              <label htmlFor="custom-service-requirements" className="block text-sm font-semibold text-[#302e29]">
+                Your requirements
+                <textarea id="custom-service-requirements" required minLength={10} maxLength={2000} rows={4} value={customRequirements} onChange={(event) => setCustomRequirements(event.target.value)} placeholder="Share details that will help the owner review your request" className={inputClassName} />
+              </label>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label htmlFor="custom-contact-name" className="block text-sm font-semibold text-[#302e29]">
+                  Contact name
+                  <input id="custom-contact-name" required minLength={2} maxLength={120} autoComplete="name" value={fullName} onChange={(event) => setFullName(event.target.value)} placeholder="Your name" className={inputClassName} />
+                </label>
+                <label htmlFor="custom-contact-phone" className="block text-sm font-semibold text-[#302e29]">
+                  Mobile number <span className="font-normal text-[#625f58]">(optional)</span>
+                  <input id="custom-contact-phone" type="tel" inputMode="numeric" pattern="[6-9][0-9]{9}" maxLength={10} value={phone} onChange={(event) => setPhone(event.target.value.replace(/\D/g, "").slice(0, 10))} placeholder="10-digit Indian mobile" className={inputClassName} />
+                </label>
+              </div>
+              {isAuthenticatedCustomer && customerEmail ? (
+                <p className="break-all rounded-sm border border-[#d6d0c4] bg-white px-4 py-3 text-sm text-[#302e29]">Verified contact email: <strong>{customerEmail}</strong></p>
+              ) : (
+                <div className="rounded-sm border border-[#c9a96e] bg-[#f2ead9] p-4">
+                  <p className="font-semibold text-[#302e29]">Sign in with a verified customer account to send this request.</p>
+                  <button type="button" onClick={continueToSignIn} className="mt-3 inline-flex min-h-11 items-center justify-center gap-2 rounded-sm bg-[#191917] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#35332e]">
+                    Sign in to continue <ArrowRight size={16} />
+                  </button>
+                </div>
+              )}
+              {customRequestError && <p role="alert" className="rounded-sm border border-red-300 bg-red-50 p-3 text-sm text-red-800">{customRequestError}</p>}
+              {customRequestNotice && <p role="status" className="rounded-sm border border-green-300 bg-green-50 p-3 text-sm leading-5 text-green-900">{customRequestNotice} The request is not an appointment and has no price or duration until approved.</p>}
+              <button type="submit" disabled={customRequestBusy || Boolean(customRequestNotice)} className="flex min-h-14 w-full items-center justify-center gap-3 rounded-sm bg-[#c9a96e] px-5 py-4 text-sm font-bold uppercase tracking-[.12em] text-[#171613] transition hover:bg-[#e1c98e] disabled:cursor-not-allowed disabled:opacity-60">
+                {customRequestBusy ? <><LoaderCircle size={18} className="animate-spin" /> Sending request…</> : <>Send for owner review <ArrowRight size={18} /></>}
+              </button>
+            </section> : <>
             <section aria-labelledby="schedule-heading" className="scroll-mt-6 rounded-sm border border-black/5 bg-[#f7f5ef] p-4 text-[#191917] shadow-xl sm:p-6">
               <div className="flex items-start gap-3">
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#191917] text-sm font-semibold text-[#e1c98e]">2</span>
@@ -514,20 +630,21 @@ export function BookingExperience({
               {bookingBusy ? <><LoaderCircle size={18} className="animate-spin" /> Sending request…</> : <>Request appointment <ArrowRight size={18} /></>}
             </button>
             <p className="text-center text-xs leading-5 text-white/65">No payment is taken online. Your request is not confirmed until the salon approves it.</p>
+            </>}
           </form>
 
           <aside className="min-w-0 space-y-4 lg:sticky lg:top-6">
             <section className="rounded-sm border border-[#c9a96e]/35 bg-[#1b1b19] p-5 sm:p-6">
-              <p className="eyebrow">Your appointment</p>
-              <h2 className="serif mt-3 text-3xl text-white">A little time for you.</h2>
+              <p className="eyebrow">{isCustomRequest ? "Custom service request" : "Your appointment"}</p>
+              <h2 className="serif mt-3 text-3xl text-white">{isCustomRequest ? "Tell us what you have in mind." : "A little time for you."}</h2>
               <div className="mt-5 space-y-4 border-t border-white/10 pt-5 text-sm">
-                <div className="flex items-start gap-3 text-white/80">
+                {!isCustomRequest && <div className="flex items-start gap-3 text-white/80">
                   <Clock3 size={18} className="mt-0.5 shrink-0 text-[#d8bd8b]" />
                   <p>Wednesday–Monday<br />6:00 AM–9:00 PM IST<br />Tuesday closed</p>
-                </div>
+                </div>}
                 <div className="flex items-start gap-3 text-white/80">
                   <ShieldCheck size={18} className="mt-0.5 shrink-0 text-[#d8bd8b]" />
-                  <p>One appointment at a time across the salon. Live times update as availability changes.</p>
+                  <p>{isCustomRequest ? "The owner will review your request and approve the scope, price and duration before any booking." : "One appointment at a time across the salon. Live times update as availability changes."}</p>
                 </div>
                 <div className="flex items-start gap-3 text-white/80">
                   <MapPin size={18} className="mt-0.5 shrink-0 text-[#d8bd8b]" />
@@ -536,7 +653,13 @@ export function BookingExperience({
               </div>
             </section>
 
-            {confirmation ? (
+            {customRequestNotice ? (
+              <section aria-live="polite" className="rounded-sm border border-green-300 bg-green-50 p-5 text-[#173b25] sm:p-6">
+                <Check size={24} className="text-green-700" />
+                <h2 className="serif mt-3 text-2xl">Request sent for review.</h2>
+                <p className="mt-2 text-sm leading-5">The salon owner will review your request and contact you using your verified email. No appointment was created, and no price or duration has been set.</p>
+              </section>
+            ) : confirmation ? (
               <section aria-live="polite" className="rounded-sm border border-green-300 bg-green-50 p-5 text-[#173b25] sm:p-6">
                 <Check size={24} className="text-green-700" />
                 <h2 className="serif mt-3 text-2xl">Request received.</h2>
@@ -553,8 +676,8 @@ export function BookingExperience({
               </section>
             ) : (
               <section className="rounded-sm border border-white/10 bg-white/[.04] p-5 text-sm leading-6 text-white/70">
-                <p className="font-semibold text-white">What happens next?</p>
-                <p className="mt-2">The salon reviews your request and confirms the appointment. You can follow its status from your customer account.</p>
+                <p className="font-semibold text-white">{isCustomRequest ? "Owner review comes first." : "What happens next?"}</p>
+                <p className="mt-2">{isCustomRequest ? "Custom requests do not become appointments automatically. The owner must review and approve a price and duration with you first." : "The salon reviews your request and confirms the appointment. You can follow its status from your customer account."}</p>
               </section>
             )}
           </aside>

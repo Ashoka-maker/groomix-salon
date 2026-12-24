@@ -10,6 +10,7 @@ export default async function BookingPage({
     service?: string | string[];
     date?: string | string[];
     time?: string | string[];
+    custom?: string | string[];
   }>;
 }) {
   const params = await searchParams;
@@ -18,6 +19,7 @@ export default async function BookingPage({
   const requestedTime = firstQueryValue(params.time);
   const initialDate = requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate) ? requestedDate : "";
   const initialTime = requestedTime && /^([01]\d|2[0-3]):[0-5]\d$/.test(requestedTime) ? requestedTime : "";
+  const initialCustomRequest = firstQueryValue(params.custom) === "1";
   const supabase = await createSupabaseServerClient();
   let isAuthenticatedCustomer = false;
   let customerEmail: string | null = null;
@@ -46,6 +48,7 @@ export default async function BookingPage({
       initialServiceSlug={initialServiceSlug}
       initialDate={initialDate}
       initialTime={initialTime}
+      initialCustomRequest={initialCustomRequest}
       isAuthenticatedCustomer={isAuthenticatedCustomer}
       customerEmail={customerEmail}
     />

@@ -30,15 +30,37 @@ type Feedback = {
   appointments: { starts_at: string; status: string } | { starts_at: string; status: string }[] | null;
 };
 
+type CustomServiceRequest = {
+  id: string;
+  service_name: string;
+  requirements: string;
+  contact_name: string;
+  contact_phone: string | null;
+  contact_email: string;
+  status: "pending" | "approved" | "rejected";
+  approved_price_paise: number | null;
+  approved_duration_minutes: number | null;
+  created_at: string;
+  reviewed_at: string | null;
+};
+
 const categories = [
   "Haircuts", "Beard styling", "Shaving", "Facials", "Skincare",
   "Hair spa", "Head massage", "Hair colouring", "Hair treatments", "Grooming packages"
 ];
 
-export function AdminManagement({ canManageServices }: { canManageServices: boolean }) {
+export function AdminManagement({
+  canManageServices,
+  canReviewCustomRequests
+}: {
+  canManageServices: boolean;
+  canReviewCustomRequests: boolean;
+}) {
   const router = useRouter();
   const [services, setServices] = useState<Service[]>([]);
   const [feedback, setFeedback] = useState<Feedback[]>([]);
+  const [customRequests, setCustomRequests] = useState<CustomServiceRequest[]>([]);
+  const [customOffers, setCustomOffers] = useState<Record<string, { price: string; duration: string }>>({});
   const [feedbackAverage, setFeedbackAverage] = useState<number | null>(null);
   const [feedbackCount, setFeedbackCount] = useState(0);
   const [editing, setEditing] = useState<Service | null>(null);
@@ -51,7 +73,8 @@ export function AdminManagement({ canManageServices }: { canManageServices: bool
     try {
       const responses = await Promise.all([
         canManageServices ? fetch("/api/admin/services") : Promise.resolve(null),
-        fetch("/api/admin/feedback")
+        fetch("/api/admin/feedback"),
+        canReviewCustomRequests ? fetch("/api/admin/custom-service-requests") : Promise.resolve(null)
       ]);
       if (responses[0]) {
         const result = await responses[0].json();
@@ -63,10 +86,15 @@ export function AdminManagement({ canManageServices }: { canManageServices: bool
       setFeedback(feedbackResult.feedback);
       setFeedbackAverage(feedbackResult.summary?.average_rating ?? null);
       setFeedbackCount(Number(feedbackResult.summary?.review_count ?? 0));
+      if (responses[2]) {
+        const requestResult = await responses[2].json();
+        if (!responses[2].ok) throw new Error(requestResult.error ?? "Custom service requests could not be loaded.");
+        setCustomRequests(requestResult.requests);
+      }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Management data could not be loaded.");
     }
-  }, [canManageServices]);
+  }, [canManageServices, canReviewCustomRequests]);
 
   useEffect(() => {
     void load();
@@ -108,6 +136,43 @@ export function AdminManagement({ canManageServices }: { canManageServices: bool
       router.refresh();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Service could not be saved.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reviewCustomRequest(item: CustomServiceRequest, status: "approved" | "rejected") {
+    const offer = customOffers[item.id] ?? { price: "", duration: "" };
+    const priceRupees = Number(offer.price);
+    const durationMinutes = Number(offer.duration);
+    if (status === "approved" &&
+      (!Number.isFinite(priceRupees) || priceRupees <= 0 || !Number.isInteger(durationMinutes) || durationMinutes < 5 || durationMinutes > 240)) {
+      setError("Enter the owner-approved positive price and a duration from 5 to 240 minutes before approval.");
+      return;
+    }
+
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/admin/custom-service-requests", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: item.id,
+          status,
+          ...(status === "approved" ? { priceRupees, durationMinutes } : {})
+        })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? "Custom request review could not be saved.");
+      setNotice(status === "approved"
+        ? "The custom request now has an owner-approved quote. It has not been booked."
+        : "The custom service request was declined.");
+      await load();
+      router.refresh();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Custom request review could not be saved.");
     } finally {
       setBusy(false);
     }
@@ -160,6 +225,41 @@ export function AdminManagement({ canManageServices }: { canManageServices: bool
         <p className="text-[9px] leading-4 text-[#77746c]">Leave price approval unchecked until the owner confirms the final price. Inactive/unapproved services cannot be booked.</p>
         <div className="flex gap-3"><button disabled={busy} className="bg-[#191917] px-4 py-3 text-[9px] uppercase tracking-wider text-white disabled:opacity-50">{busy ? "Saving…" : "Save service"}</button>{editing && <button type="button" onClick={() => setEditing(null)} className="border border-black/15 px-4 py-3 text-[9px] uppercase tracking-wider">Cancel edit</button>}</div>
       </form>
+    </article>}
+
+    {canReviewCustomRequests && <article className="border border-black/10 bg-white xl:col-span-2">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/10 p-5">
+        <div><p className="eyebrow">Owner review</p><h2 className="serif mt-2 text-2xl">Custom service requests</h2></div>
+        <span className="text-[9px] text-[#77746c]">{customRequests.filter((item) => item.status === "pending").length} awaiting review</span>
+      </div>
+      <div className="divide-y divide-black/5">
+        {customRequests.map((item) => {
+          const offer = customOffers[item.id] ?? { price: "", duration: "" };
+          return <div key={item.id} className="space-y-3 p-5">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="min-w-0">
+                <h3 className="font-semibold">{item.service_name} <span className="ml-2 text-[9px] font-normal uppercase tracking-wider text-[#77746c]">{item.status}</span></h3>
+                <p className="mt-1 break-all text-xs text-[#625f58]">{item.contact_name} · {item.contact_email}{item.contact_phone ? ` · +91 ${item.contact_phone}` : ""}</p>
+                <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-[#302e29]">{item.requirements}</p>
+                <p className="mt-2 text-[9px] text-[#89877f]">Received {new Date(item.created_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}</p>
+              </div>
+              {item.status === "approved" && <p className="shrink-0 text-right text-sm font-medium text-green-800">Owner quote: ₹{((item.approved_price_paise ?? 0) / 100).toFixed(2)} · {item.approved_duration_minutes} min<br /><span className="text-[10px] font-normal">Not an appointment</span></p>}
+            </div>
+            {item.status === "pending" && <div className="flex flex-wrap items-end gap-3 border-t border-black/5 pt-3">
+              <label className="text-[9px] uppercase tracking-wider">Approved price (₹)
+                <input type="number" min="1" max="100000" step="0.01" value={offer.price} onChange={(event) => setCustomOffers((current) => ({ ...current, [item.id]: { ...offer, price: event.target.value } }))} className="mt-1 block w-36 border border-black/15 px-3 py-2 text-sm normal-case tracking-normal" />
+              </label>
+              <label className="text-[9px] uppercase tracking-wider">Duration (minutes)
+                <input type="number" min="5" max="240" step="1" value={offer.duration} onChange={(event) => setCustomOffers((current) => ({ ...current, [item.id]: { ...offer, duration: event.target.value } }))} className="mt-1 block w-36 border border-black/15 px-3 py-2 text-sm normal-case tracking-normal" />
+              </label>
+              <button type="button" disabled={busy} onClick={() => void reviewCustomRequest(item, "approved")} className="min-h-10 bg-[#191917] px-4 py-2 text-[9px] uppercase tracking-wider text-white disabled:opacity-50">Approve quote</button>
+              <button type="button" disabled={busy} onClick={() => void reviewCustomRequest(item, "rejected")} className="min-h-10 border border-red-200 px-4 py-2 text-[9px] uppercase tracking-wider text-red-700 disabled:opacity-50">Decline</button>
+            </div>}
+          </div>;
+        })}
+        {customRequests.length === 0 && <p className="p-8 text-center text-xs text-[#77746c]">No custom service requests have been submitted.</p>}
+      </div>
+      <p className="border-t border-black/5 px-5 py-3 text-[9px] leading-4 text-[#77746c]">Approving a quote does not create or confirm an appointment. The request must be scheduled separately after the customer agrees.</p>
     </article>}
 
     <article className="border border-black/10 bg-white">
