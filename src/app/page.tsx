@@ -1,12 +1,12 @@
 "use client";
 
 import {
-  ArrowDown, ArrowRight, ArrowUpRight, Check, Clock3, Instagram, Mail, MapPin,
+  ArrowDown, ArrowRight, ArrowUpRight, Clock3, Instagram, Mail,
   Menu, Phone, Scissors, ShieldCheck, Sparkles, Star, UserRound, X
 } from "lucide-react";
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import Link from "next/link";
 import { BrandLogo } from "@/components/brand-logo";
-import { getSalonDate, isSalonDateClosed, isWithinSalonHours } from "@/lib/salon-hours";
 
 type SalonService = {
   name: string;
@@ -17,25 +17,6 @@ type SalonService = {
   category: string;
 };
 type PublicReview = { rating: number; comments: string; customer_name: string; created_at: string };
-type BookingConfirmation = {
-  reference: string;
-  serviceName: string;
-  date: string;
-  time: string;
-  status: string;
-};
-const salonTimeFormatter = new Intl.DateTimeFormat("en-IN", {
-  timeZone: "Asia/Kolkata",
-  hour: "numeric",
-  minute: "2-digit",
-  hour12: true
-});
-const salonTimeValueFormatter = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "Asia/Kolkata",
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23"
-});
 const serviceCategories = [
   { title: "Haircuts", categories: ["Haircuts"], image: "photo-1621605815971-fbc98d665033" },
   { title: "Beard styling & shaving", categories: ["Beard styling", "Shaving"], image: "photo-1622286342621-4bd786c2447c" },
@@ -60,21 +41,9 @@ export default function Home() {
   const [reviews, setReviews] = useState<PublicReview[]>([]);
   const [reviewAverage, setReviewAverage] = useState<number | null>(null);
   const [reviewCount, setReviewCount] = useState(0);
-  const [bookingOpen, setBookingOpen] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
-  const [service, setService] = useState("");
-  const [selectedDate, setSelectedDate] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string[] | null>(null);
   const [showAllServices, setShowAllServices] = useState(false);
-  const [bookingConfirmation, setBookingConfirmation] = useState<BookingConfirmation | null>(null);
-  const [bookingError, setBookingError] = useState("");
-  const [bookingBusy, setBookingBusy] = useState(false);
-  const [loginRequired, setLoginRequired] = useState(false);
-  const [availableSlots, setAvailableSlots] = useState<string[]>([]);
-  const [availabilityBusy, setAvailabilityBusy] = useState(false);
-  const [availabilityError, setAvailabilityError] = useState("");
-  const bookingSubmission = useRef(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -94,7 +63,6 @@ export default function Home() {
           duration: item.duration_minutes,
           category: item.category
         })));
-        setService((current) => live.some((item) => item.slug === current) ? current : (live[0]?.slug ?? ""));
         setServicesLive(true);
       })
       .catch((error: unknown) => {
@@ -104,49 +72,6 @@ export default function Home() {
       });
     return () => controller.abort();
   }, []);
-
-  useEffect(() => {
-    const url = new URL(window.location.href);
-    if (url.searchParams.get("book") !== "1") return;
-    setBookingOpen(true);
-    url.searchParams.delete("book");
-    window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
-  }, []);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const selectedService = services.find((item) => item.slug === service);
-    if (!servicesLive || !selectedService || !selectedDate || isSalonDateClosed(selectedDate)) {
-      setAvailableSlots([]);
-      setAvailabilityError("");
-      setAvailabilityBusy(false);
-      return () => controller.abort();
-    }
-
-    setAvailableSlots([]);
-    setAvailabilityBusy(true);
-    setAvailabilityError("");
-    const query = new URLSearchParams({ serviceSlug: selectedService.slug, date: selectedDate });
-    fetch(`/api/appointments/availability?${query}`, { signal: controller.signal })
-      .then(async (response) => {
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error ?? "Appointment availability could not be loaded.");
-        if (!Array.isArray(result.slots) || !result.slots.every((slot: unknown) => typeof slot === "string")) {
-          throw new Error("Appointment availability returned an invalid response.");
-        }
-        return result.slots as string[];
-      })
-      .then(setAvailableSlots)
-      .catch((error: unknown) => {
-        if (error instanceof DOMException && error.name === "AbortError") return;
-        setAvailableSlots([]);
-        setAvailabilityError(error instanceof Error ? error.message : "Appointment availability could not be loaded.");
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setAvailabilityBusy(false);
-      });
-    return () => controller.abort();
-  }, [service, selectedDate, services, servicesLive]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -170,90 +95,6 @@ export default function Home() {
     return () => controller.abort();
   }, []);
 
-  async function submitBooking(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setBookingError("");
-    setLoginRequired(false);
-    setBookingBusy(true);
-    const formData = new FormData(event.currentTarget);
-    const serviceSlug = String(formData.get("serviceSlug"));
-    const phone = String(formData.get("phone") ?? "").trim();
-    const email = String(formData.get("email") ?? "").trim();
-    const date = String(formData.get("date"));
-    const time = String(formData.get("time"));
-    const selectedService = services.find((item) => item.slug === serviceSlug);
-    if (!selectedService) {
-      setBookingError("There are no approved services available to book yet.");
-      setBookingBusy(false);
-      return;
-    }
-    if (isSalonDateClosed(date)) {
-      setBookingError("The salon is closed on Tuesdays. Choose Wednesday to Monday.");
-      setBookingBusy(false);
-      return;
-    }
-    const startsAt = new Date(`${date}T${time}:00+05:30`);
-    if (!isWithinSalonHours(startsAt, selectedService.duration)) {
-      setBookingError("Choose Wednesday to Monday, between 6:00 AM and 9:00 PM India time. The service must finish by 9:00 PM.");
-      setBookingBusy(false);
-      return;
-    }
-    if (startsAt <= new Date()) {
-      setBookingError("Choose an appointment time in the future.");
-      setBookingBusy(false);
-      return;
-    }
-    if (!availableSlots.some((slot) => salonTimeValueFormatter.format(new Date(slot)) === time)) {
-      setBookingError("That time is no longer available. Choose one of the currently available times.");
-      setBookingBusy(false);
-      return;
-    }
-    if (bookingSubmission.current) {
-      return;
-    }
-    bookingSubmission.current = true;
-    try {
-      const response = await fetch("/api/appointments", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          fullName: formData.get("fullName"),
-          phone,
-          email,
-          serviceSlug,
-          startsAt: startsAt.toISOString(),
-          contactConsent: formData.get("contactConsent") === "on"
-        })
-      });
-      const result = await response.json();
-      if (response.status === 401) setLoginRequired(true);
-      if (!response.ok) throw new Error(result.error ?? "We couldn't place that request. Please try again.");
-      if (typeof result.appointmentId !== "string") {
-        throw new Error("The salon did not return a saved appointment reference. No confirmation was recorded.");
-      }
-      setBookingConfirmation({
-        reference: result.appointmentId,
-        serviceName: selectedService.name,
-        date: new Intl.DateTimeFormat("en-IN", {
-          timeZone: "Asia/Kolkata",
-          weekday: "long",
-          day: "numeric",
-          month: "long",
-          year: "numeric"
-        }).format(startsAt),
-        time: salonTimeFormatter.format(startsAt),
-        status: result.status === "requested" ? "Pending owner confirmation" : "Status returned by salon"
-      });
-      setSubmitted(true);
-    } catch (error) {
-      setBookingError(error instanceof Error ? error.message : "Something went wrong. Please try again.");
-    } finally {
-      bookingSubmission.current = false;
-      setBookingBusy(false);
-    }
-  }
-
-  const selectedService = services.find((item) => item.slug === service);
   const visibleServices = selectedCategory
     ? services.filter((item) => selectedCategory.includes(item.category))
     : services;
@@ -278,14 +119,14 @@ export default function Home() {
         </nav>
         <div className="flex items-center gap-4">
           <a href="/login" className="hidden items-center gap-2 text-[9px] font-semibold uppercase tracking-[.15em] text-white/75 transition hover:text-[#d4b77a] sm:inline-flex"><UserRound size={14} /> Login</a>
-          <button onClick={() => setBookingOpen(true)} className="hidden bg-[#c9a96e] px-4 py-3 text-[9px] font-bold uppercase tracking-[.13em] text-[#171613] transition hover:bg-[#e0c58c] sm:block">
+          <Link href="/book" className="hidden bg-[#c9a96e] px-4 py-3 text-[9px] font-bold uppercase tracking-[.13em] text-[#171613] transition hover:bg-[#e0c58c] sm:block">
             Book Appointment <ArrowUpRight className="ml-1 inline" size={13} />
-          </button>
+          </Link>
           <button className="lg:hidden" aria-label="Toggle navigation" aria-expanded={mobileMenu} onClick={() => setMobileMenu(!mobileMenu)}>{mobileMenu ? <X /> : <Menu />}</button>
         </div>
         {mobileMenu && <nav className="absolute left-0 top-full flex w-full flex-col gap-5 border-t border-white/10 bg-[#151514] px-7 py-7 text-[10px] font-semibold uppercase tracking-widest lg:hidden">
           <a href="#home" onClick={() => setMobileMenu(false)}>Home</a><a href="#services" onClick={() => setMobileMenu(false)}>Services</a><a href="#packages" onClick={() => setMobileMenu(false)}>Packages</a><a href="#story" onClick={() => setMobileMenu(false)}>Our Salon</a><a href="#visit" onClick={() => setMobileMenu(false)}>Contact</a><a href="/login" onClick={() => setMobileMenu(false)}>Login</a>
-          <button className="bg-[#c9a96e] px-5 py-3 text-left text-[#171613]" onClick={() => { setBookingOpen(true); setMobileMenu(false); }}>Book Appointment <ArrowRight className="ml-2 inline" size={13} /></button>
+          <Link className="bg-[#c9a96e] px-5 py-3 text-left text-[#171613]" href="/book" onClick={() => setMobileMenu(false)}>Book Appointment <ArrowRight className="ml-2 inline" size={13} /></Link>
         </nav>}
       </header>
 
@@ -301,7 +142,7 @@ export default function Home() {
             <h1 className="serif mt-7 text-[54px] leading-[.98] sm:text-[68px] md:text-[76px] lg:text-[88px]">Look Sharp.<br /><i className="font-normal text-[#d8bd8b]">Feel Confident.</i></h1>
             <p className="mt-7 max-w-[420px] text-sm leading-7 text-white/70">Your style, your ritual. Discover considered hair, beard and skincare services at GROOMIX.</p>
             <div className="mt-9 flex flex-wrap items-center gap-4">
-              <button onClick={() => setBookingOpen(true)} className="bg-[#c9a96e] px-6 py-4 text-[9px] font-bold uppercase tracking-[.16em] text-[#11110f] transition hover:bg-[#e1c98e]">Book Appointment <ArrowRight className="ml-4 inline" size={14} /></button>
+              <Link href="/book" className="bg-[#c9a96e] px-6 py-4 text-[9px] font-bold uppercase tracking-[.16em] text-[#11110f] transition hover:bg-[#e1c98e]">Book Appointment <ArrowRight className="ml-4 inline" size={14} /></Link>
               <a href="#services" className="border border-white/30 px-6 py-4 text-[9px] font-bold uppercase tracking-[.16em] text-white transition hover:border-[#c9a96e] hover:text-[#e1c98e]">View Services <ArrowDown className="ml-3 inline" size={13} /></a>
             </div>
             <div className="mt-12 flex flex-wrap items-center gap-x-6 gap-y-3 text-[9px] font-semibold uppercase tracking-[.14em] text-white/65">
@@ -366,7 +207,7 @@ export default function Home() {
           {displayedServices.map((item) => <article key={item.name} className="group flex min-h-[205px] flex-col justify-between border border-white/10 bg-[#191918] p-6 transition duration-300 hover:-translate-y-1 hover:border-[#c9a96e]/60 hover:bg-[#20201e]">
             <div className="flex items-start justify-between gap-4"><span className="flex h-10 w-10 items-center justify-center border border-[#c9a96e]/35 text-[#d8bd8b]"><Scissors size={17} strokeWidth={1.5} /></span><span className="text-[9px] font-semibold uppercase tracking-[.14em] text-[#d8bd8b]">{item.category}</span></div>
             <div className="mt-6"><h3 className="serif text-2xl">{item.name}</h3><p className="mt-2 line-clamp-2 text-[10px] leading-5 text-white/45">{item.detail || "A considered service, tailored to your style."} <span className="mx-1 text-[#c9a96e]">·</span>{item.duration} min</p></div>
-            <div className="mt-5 flex items-end justify-between border-t border-white/10 pt-4"><span><span className="block text-[8px] uppercase tracking-[.16em] text-white/40">From</span><span className="serif mt-1 block text-2xl text-[#f4eee1]">₹{item.price}</span></span><button aria-label={`Book ${item.name}`} onClick={() => { setService(item.slug); setBookingOpen(true); }} className="inline-flex items-center gap-2 pb-1 text-[9px] font-bold uppercase tracking-[.14em] text-[#d8bd8b] transition hover:text-white">Book now <ArrowRight size={12} /></button></div>
+            <div className="mt-5 flex items-end justify-between border-t border-white/10 pt-4"><span><span className="block text-[8px] uppercase tracking-[.16em] text-white/40">From</span><span className="serif mt-1 block text-2xl text-[#f4eee1]">₹{item.price}</span></span><Link aria-label={`Book ${item.name}`} href={`/book?service=${encodeURIComponent(item.slug)}`} className="inline-flex min-h-11 items-center gap-2 pb-1 text-[9px] font-bold uppercase tracking-[.14em] text-[#d8bd8b] transition hover:text-white">Book now <ArrowRight size={12} /></Link></div>
           </article>)}
           {visibleServices.length === 0 && <p className="col-span-full border border-white/10 bg-[#191918] py-12 text-center text-sm text-white/60">{servicesError || (servicesLive ? "No approved services are currently listed in this category." : "Live services and booking become available after Supabase is configured and service prices are approved.")}</p>}
         </div>
@@ -391,7 +232,7 @@ export default function Home() {
       <section id="packages" className="section-pad bg-[#191917] text-white">
         <div className="grid items-center gap-10 md:grid-cols-[1fr_auto]">
           <div><span className="eyebrow">Grooming packages</span><h2 className="serif mt-5 text-5xl md:text-[62px]">The complete ritual.</h2><p className="mt-5 max-w-xl text-sm leading-7 text-white/60">Package options and prices are shown only when configured in the live salon menu. Contact Ashoka to ask about current availability.</p></div>
-          {packageService ? <article className="min-w-[220px] border border-[#c9a96e]/35 bg-white/[.04] p-7"><Sparkles className="text-[#d8bd8b]" size={20} /><p className="eyebrow mt-5">On the live menu</p><h3 className="serif mt-3 text-3xl">{packageService.name}</h3><p className="mt-2 text-xs text-white/50">{packageService.duration} min</p><p className="serif mt-5 text-3xl">₹{packageService.price}</p><button onClick={() => { setService(packageService.slug); setBookingOpen(true); }} className="mt-5 inline-flex items-center gap-2 text-[9px] uppercase tracking-[.14em] text-[#d8bd8b]">Request this service <ArrowRight size={12} /></button></article> : <div className="max-w-sm border border-white/15 p-7"><p className="text-sm leading-6 text-white/65">{servicesLive ? "No grooming package is currently listed in the live service menu." : "Package details will appear here after the live service menu is connected."}</p><a href="#visit" className="mt-5 inline-flex items-center gap-2 text-[9px] uppercase tracking-[.14em] text-[#d8bd8b]">Ask Ashoka <ArrowRight size={12} /></a></div>}
+          {packageService ? <article className="min-w-[220px] border border-[#c9a96e]/35 bg-white/[.04] p-7"><Sparkles className="text-[#d8bd8b]" size={20} /><p className="eyebrow mt-5">On the live menu</p><h3 className="serif mt-3 text-3xl">{packageService.name}</h3><p className="mt-2 text-xs text-white/50">{packageService.duration} min</p><p className="serif mt-5 text-3xl">₹{packageService.price}</p><Link href={`/book?service=${encodeURIComponent(packageService.slug)}`} className="mt-5 inline-flex min-h-11 items-center gap-2 text-[9px] uppercase tracking-[.14em] text-[#d8bd8b]">Request this service <ArrowRight size={12} /></Link></article> : <div className="max-w-sm border border-white/15 p-7"><p className="text-sm leading-6 text-white/65">{servicesLive ? "No grooming package is currently listed in the live service menu." : "Package details will appear here after the live service menu is connected."}</p><a href="#visit" className="mt-5 inline-flex items-center gap-2 text-[9px] uppercase tracking-[.14em] text-[#d8bd8b]">Ask Ashoka <ArrowRight size={12} /></a></div>}
         </div>
       </section>
 
@@ -422,7 +263,7 @@ export default function Home() {
 
       <section id="visit" className="section-pad grid gap-12 bg-[#171715] text-white md:grid-cols-2 md:gap-20">
         <div><span className="eyebrow">Contact & location</span><h2 className="serif mt-5 text-5xl md:text-[62px]">Let&apos;s get you ready.</h2><p className="mt-5 max-w-sm text-sm leading-7 text-white/60">GROOMIX is in Hyderabad, India. The exact street address is being confirmed; please contact Ashoka before visiting.</p>
-          <button onClick={() => setBookingOpen(true)} className="mt-8 bg-[#c9a96e] px-7 py-4 text-[10px] font-bold uppercase tracking-[.17em] text-[#11110f]">Book appointment <ArrowRight size={14} className="ml-5 inline" /></button>
+          <Link href="/book" className="mt-8 inline-block bg-[#c9a96e] px-7 py-4 text-[10px] font-bold uppercase tracking-[.17em] text-[#11110f]">Book appointment <ArrowRight size={14} className="ml-5 inline" /></Link>
         </div>
         <div className="grid grid-cols-2 gap-8 border-t border-white/15 pt-7 md:border-l md:border-t-0 md:pl-12">
           <div><span className="eyebrow">Location</span><p className="mt-4 text-sm leading-6 text-white/75">Hyderabad, India<br /><span className="text-white/40">Street address to be confirmed</span></p><span className="mt-4 inline-block text-[9px] uppercase tracking-widest text-[#c9a96e]">Map link coming soon</span></div>
@@ -437,29 +278,6 @@ export default function Home() {
         <div className="flex flex-wrap gap-5 text-[9px] uppercase tracking-widest text-white/55"><a href="https://instagram.com/ashoka.555555" target="_blank" rel="noreferrer">Instagram</a><a href="/admin">Salon team</a><a href="/customer">My visits</a></div>
       </footer>
 
-      {bookingOpen && <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/70 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="booking-title">
-        <div className="relative my-6 w-full max-w-[520px] bg-[#f6f4ef] p-7 sm:p-10">
-          <button aria-label="Close booking" onClick={() => { setBookingOpen(false); setSubmitted(false); }} className="absolute right-5 top-5 text-[#77746c]"><X size={20} /></button>
-          {!submitted ? <>
-            <span className="eyebrow">The first step</span><h2 id="booking-title" className="serif mt-3 text-4xl">Find your time.</h2><p className="mt-2 text-xs leading-5 text-[#77746c]">Choose a service and we’ll be in touch to confirm your chair.</p>
-            <form onSubmit={submitBooking} className="mt-7 space-y-4">
-              <label className="block text-[9px] uppercase tracking-[.15em]">Your name<input name="fullName" required minLength={2} maxLength={120} placeholder="How should we greet you?" className="mt-2 block w-full border border-black/15 bg-transparent px-4 py-3 text-sm normal-case tracking-normal outline-none focus:border-[#b99a61]" /></label>
-              <p className="text-[10px] leading-5 text-[#77746c]">Your verified sign-in email will be attached to this booking. Add a mobile number if you would like the salon to have it too.</p>
-              <label className="block text-[9px] uppercase tracking-[.15em]">Mobile number <span className="normal-case tracking-normal text-[#89877f]">optional</span><input name="phone" pattern="[6-9][0-9]{9}" inputMode="numeric" placeholder="10-digit Indian contact number" className="mt-2 block w-full border border-black/15 bg-transparent px-4 py-3 text-sm normal-case tracking-normal outline-none focus:border-[#b99a61]" /></label>
-              <label className="block text-[9px] uppercase tracking-[.15em]">Your service<select name="serviceSlug" value={service} onChange={(e) => setService(e.target.value)} className="mt-2 block w-full border border-black/15 bg-transparent px-4 py-3 text-sm normal-case tracking-normal outline-none focus:border-[#b99a61]">{services.map((item) => <option key={item.slug} value={item.slug}>{item.name} · ₹{item.price}</option>)}</select></label>
-              <div className="grid grid-cols-2 gap-4">
-                <label className="block text-[9px] uppercase tracking-[.15em]">Date<input name="date" required type="date" min={getSalonDate()} max={getSalonDate(new Date(Date.now() + 90 * 86400000))} value={selectedDate} onChange={(event) => { setSelectedDate(event.target.value); setBookingError(isSalonDateClosed(event.target.value) ? "The salon is closed on Tuesdays. Choose Wednesday to Monday." : ""); }} className="mt-2 block w-full border border-black/15 bg-transparent px-3 py-3 text-sm tracking-normal outline-none focus:border-[#b99a61]" /><span className="mt-1 block text-[8px] normal-case tracking-normal text-[#89877f]">Wednesday–Monday · Tuesday closed</span></label>
-                <label className="block text-[9px] uppercase tracking-[.15em]">Preferred time<select key={`${service}-${selectedDate}`} name="time" required defaultValue="" disabled={!selectedService || isSalonDateClosed(selectedDate) || availabilityBusy || availableSlots.length === 0} className="mt-2 block w-full border border-black/15 bg-transparent px-3 py-3 text-sm tracking-normal outline-none focus:border-[#b99a61] disabled:opacity-50"><option value="" disabled>{!selectedService ? "No approved services" : isSalonDateClosed(selectedDate) ? "Tuesday closed" : availabilityBusy ? "Checking availability…" : availableSlots.length ? "Select available time" : "No available times"}</option>{availableSlots.map((slot) => { const slotDate = new Date(slot); return <option value={salonTimeValueFormatter.format(slotDate)} key={slot}>{salonTimeFormatter.format(slotDate)}</option>; })}</select><span className="mt-1 block text-[8px] normal-case tracking-normal text-[#89877f]">{availabilityError || "Live salon availability · Wednesday–Monday, 6:00 AM–9:00 PM"}</span></label>
-              </div>
-              <label className="flex gap-2 text-[10px] leading-5 text-[#77746c]"><input name="contactConsent" required type="checkbox" className="mt-1 accent-[#ad905b]" /> I consent to the salon contacting me about this appointment using the contact detail I provided. This is not marketing consent.</label>
-              {bookingError && <p role="alert" className="text-xs text-red-700">{bookingError}{loginRequired && <> <a href="/login?next=%2F%3Fbook%3D1" target="_blank" rel="noreferrer" className="font-semibold underline">Sign in to your customer account</a>, then return here and retry.</>}</p>}
-              {(!servicesLive || !services.length) && <p role="status" className="text-[10px] leading-5 text-amber-800">{servicesError || "Online booking will open after an active service and approved price are configured."}</p>}
-              <button disabled={bookingBusy || !servicesLive || !services.length} className="w-full bg-[#171715] py-4 text-[10px] font-bold uppercase tracking-[.15em] text-white transition hover:bg-[#36342f] disabled:cursor-not-allowed disabled:opacity-50">{bookingBusy ? "Sending request…" : "Request appointment"} <ArrowRight size={14} className="ml-3 inline" /></button>
-            </form>
-            <p className="mt-4 text-center text-[9px] leading-4 text-[#8b8981]"><MapPin size={11} className="mr-1 inline" /> Hyderabad, India · Address details to be confirmed · Requests require salon confirmation</p>
-          </> : <div className="py-10 text-center"><div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#e5dfd1] text-[#877044]"><Check /></div><h2 className="serif mt-6 text-4xl">Request received.</h2><p className="mx-auto mt-3 max-w-xs text-sm leading-6 text-[#77746c]">Your request is saved and is awaiting salon confirmation. We have not taken payment or sent any WhatsApp message.</p>{bookingConfirmation && <div className="mx-auto mt-5 max-w-sm border-y border-black/10 py-4 text-left text-xs leading-6 text-[#4c4a44]"><p><strong>Service:</strong> {bookingConfirmation.serviceName}</p><p><strong>Date:</strong> {bookingConfirmation.date}</p><p><strong>Time:</strong> {bookingConfirmation.time} IST</p><p><strong>Status:</strong> {bookingConfirmation.status}</p><p className="mt-2 break-all text-[9px] text-[#89877f]"><strong>Reference:</strong> {bookingConfirmation.reference}</p></div>}<button onClick={() => { setBookingOpen(false); setSubmitted(false); setBookingError(""); setLoginRequired(false); setBookingConfirmation(null); }} className="mt-7 border-b border-[#b99a61] pb-2 text-[10px] uppercase tracking-widest">Back to GROOMIX</button></div>}
-        </div>
-      </div>}
     </main>
   );
 }
