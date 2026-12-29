@@ -98,14 +98,14 @@ export default async function AdminDashboard() {
   );
   const revenue = revenueResult.data?.reduce((total, invoice) => total + invoice.total_paise, 0);
 
-  return <main className="min-h-screen bg-[#f3f1ec] text-[#191917]">
-    <header className="flex items-center justify-between border-b border-black/10 bg-white px-5 py-5 sm:px-10">
-      <div className="flex items-center gap-4"><BrandLogo tone="light" className="h-[44px] w-[205px]" /><span className="hidden text-[9px] uppercase tracking-[.15em] text-[#88867f] sm:inline">Live salon desk</span></div>
-      <div className="flex items-center gap-5"><Link href="/" className="hidden text-[10px] uppercase tracking-[.13em] text-[#77746c] sm:block"><ArrowLeft size={13} className="mr-2 inline" /> Public site</Link><SignOutButton /></div>
+  return <main className="min-h-screen min-w-0 bg-[#f3f1ec] text-[#191917]">
+    <header className="flex items-center justify-between gap-3 border-b border-black/10 bg-white px-4 py-4 sm:px-10 sm:py-5">
+      <div className="flex min-w-0 items-center gap-3 sm:gap-4"><BrandLogo tone="light" className="h-[38px] w-[175px] sm:h-[44px] sm:w-[205px]" /><span className="hidden text-[9px] uppercase tracking-[.15em] text-[#88867f] md:inline">Live salon desk</span></div>
+      <div className="flex shrink-0 items-center gap-3 sm:gap-5"><Link href="/" className="hidden min-h-11 items-center text-[10px] uppercase tracking-[.13em] text-[#77746c] md:inline-flex"><ArrowLeft size={13} className="mr-2 inline" /> Public site</Link><SignOutButton /></div>
     </header>
-    <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-10">
+    <div className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 sm:py-8 lg:px-10">
       <div className="flex flex-wrap items-end justify-between gap-5">
-        <div><p className="eyebrow">{new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long" }).format(new Date())} · India</p><h1 className="serif mt-3 text-5xl">Good morning, {profile.full_name.split(" ")[0]}.</h1><p className="mt-2 text-sm text-[#79776f]">Live appointment and paid invoice records from your salon database.</p></div>
+        <div className="min-w-0"><p className="eyebrow">{new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long" }).format(new Date())} · India</p><h1 className="serif mt-3 break-words text-4xl sm:text-5xl">Good morning, {profile.full_name.split(" ")[0]}.</h1><p className="mt-2 text-sm text-[#79776f]">Live appointment and paid invoice records from your salon database.</p></div>
         <span className="border border-green-200 bg-green-50 px-3 py-2 text-[9px] uppercase tracking-widest text-green-800">Supabase connected · authenticated</span>
       </div>
       <section className="mt-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -119,7 +119,20 @@ export default async function AdminDashboard() {
       <section className="mt-8 border border-black/10 bg-white">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-black/10 p-5"><div><p className="eyebrow">Owner booking desk · {today}</p><h2 className="serif mt-2 text-2xl">Pending requests & upcoming appointments</h2></div><span className="text-[10px] text-[#77746c]">{appointmentsResult.error ? "Query failed" : `${appointments.length} live record${appointments.length === 1 ? "" : "s"}`}</span></div>
         {appointmentsResult.error ? <div role="alert" className="p-6 text-sm text-red-700">Appointments could not be loaded. Verify the migration is applied and the signed-in staff role has permission.</div>
-          : <div className="overflow-x-auto"><table className="w-full min-w-[850px] text-left"><thead className="bg-[#f8f7f4] text-[9px] uppercase tracking-[.12em] text-[#89877f]"><tr>{["Appointment", "Customer", "Mobile", "Service", "Status", "Owner actions"].map((label) => <th className="px-4 py-3 font-medium" key={label}>{label}</th>)}</tr></thead><tbody>
+          : <>
+          <div className="space-y-3 p-4 lg:hidden">{appointments.map((appointment) => {
+            const customer = Array.isArray(appointment.customers) ? appointment.customers[0] : appointment.customers;
+            const guest = Array.isArray(appointment.guest_booking_contacts) ? appointment.guest_booking_contacts[0] : appointment.guest_booking_contacts;
+            const items = appointment.appointment_items ?? [];
+            return <article key={appointment.id} className="min-w-0 border border-black/10 bg-[#faf9f6] p-4">
+              <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0"><p className="text-xs font-semibold">{formatAppointmentDateTime(appointment.starts_at)} – {formatTime(appointment.ends_at)}</p><p className="mt-2 break-words text-xs">{customer?.full_name ?? guest?.full_name ?? "Customer record unavailable"}</p><p className="mt-1 break-all text-[10px] text-[#79776f]">{customer?.phone || guest?.phone ? `+91 ${customer?.phone ?? guest?.phone}` : "No mobile number"}</p><p className="mt-2 break-words text-xs text-[#625f58]">{items.map((item) => item.service_name).join(", ") || "No service details"}</p></div>
+                <span className={`shrink-0 rounded-full px-2.5 py-1 text-[9px] ${statusClass[appointment.status] ?? "bg-gray-100"}`}>{appointmentStatusLabel(appointment.status)}</span>
+              </div>
+              <div className="mt-4 border-t border-black/5 pt-3"><AppointmentActions id={appointment.id} status={appointment.status} startsAt={appointment.starts_at} endsAt={appointment.ends_at} /></div>
+            </article>;
+          })}{appointments.length === 0 && <p className="px-2 py-10 text-center text-sm text-[#79776f]">No appointments are scheduled for this day.</p>}</div>
+          <div className="hidden overflow-x-auto lg:block"><table className="w-full min-w-[850px] text-left"><thead className="bg-[#f8f7f4] text-[9px] uppercase tracking-[.12em] text-[#89877f]"><tr>{["Appointment", "Customer", "Mobile", "Service", "Status", "Owner actions"].map((label) => <th className="px-4 py-3 font-medium" key={label}>{label}</th>)}</tr></thead><tbody>
             {appointments.map((appointment) => {
               const customer = Array.isArray(appointment.customers) ? appointment.customers[0] : appointment.customers;
               const guest = Array.isArray(appointment.guest_booking_contacts)
@@ -135,9 +148,10 @@ export default async function AdminDashboard() {
                 <td className="px-4 py-4"><AppointmentActions id={appointment.id} status={appointment.status} startsAt={appointment.starts_at} endsAt={appointment.ends_at} /></td>
               </tr>;
             })}
+            {appointments.length === 0 && <tr><td colSpan={6} className="px-5 py-12 text-center text-sm text-[#79776f]">No appointments are scheduled for this day.</td></tr>}
           </tbody></table>
-            {appointments.length === 0 && <p className="px-5 py-12 text-center text-sm text-[#79776f]">No appointments are scheduled for this day.</p>}
-          </div>}
+          </div>
+          </>}
         <div className="border-t border-black/5 px-5 py-3 text-[9px] text-[#89877f]">Appointments are stored in Supabase. Status changes are checked by a database role-guarded function and written to the audit log.</div>
       </section>
       <div className="mt-5 flex flex-wrap items-center justify-between gap-4 text-[10px] text-[#89877f]">

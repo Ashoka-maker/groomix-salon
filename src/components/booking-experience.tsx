@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, ArrowRight, Check, Clock3, LoaderCircle, MapPin, ShieldCheck } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Clock3, LoaderCircle, MapPin, MessageCircle, Phone, RefreshCw, ShieldCheck } from "lucide-react";
 import { BrandLogo } from "@/components/brand-logo";
 import { getSalonDate, isSalonDateClosed, isWithinSalonHours } from "@/lib/salon-hours";
 
@@ -72,6 +72,9 @@ function appointmentStatusLabel(status: AppointmentStatus) {
 }
 
 const draftStorageKey = "groomix-booking-draft";
+const salonWhatsAppHref = `https://wa.me/919663427720?${new URLSearchParams({
+  text: "Hello GROOMIX, I need help checking appointment availability."
+})}`;
 
 const timeLabelFormatter = new Intl.DateTimeFormat("en-IN", {
   timeZone: "Asia/Kolkata",
@@ -152,6 +155,7 @@ export function BookingExperience({
   const [selectedSlotValue, setSelectedSlotValue] = useState("");
   const [availabilityBusy, setAvailabilityBusy] = useState(false);
   const [availabilityError, setAvailabilityError] = useState("");
+  const [availabilityRetry, setAvailabilityRetry] = useState(0);
   const [contactConsent, setContactConsent] = useState(false);
   const [bookingBusy, setBookingBusy] = useState(false);
   const [bookingSaved, setBookingSaved] = useState(false);
@@ -256,9 +260,9 @@ export function BookingExperience({
     fetch(`/api/appointments/availability?${query}`, { signal: controller.signal })
       .then(async (response) => {
         const result = await response.json();
-        if (!response.ok) throw new Error(result.error ?? "Available times could not be loaded.");
+        if (!response.ok) throw new Error("availability-unavailable");
         if (!Array.isArray(result.slots) || !result.slots.every((slot: unknown) => typeof slot === "string")) {
-          throw new Error("Availability returned an invalid response.");
+          throw new Error("availability-invalid-response");
         }
         return result.slots as string[];
       })
@@ -266,13 +270,14 @@ export function BookingExperience({
       .catch((error: unknown) => {
         if (error instanceof DOMException && error.name === "AbortError") return;
         setSlots([]);
-        setAvailabilityError(error instanceof Error ? error.message : "Available times could not be loaded.");
+        setSelectedSlotValue("");
+        setAvailabilityError("We couldn’t check appointment times right now. Please try again or contact the salon.");
       })
       .finally(() => {
         if (!controller.signal.aborted) setAvailabilityBusy(false);
       });
     return () => controller.abort();
-  }, [date, serviceSlug]);
+  }, [availabilityRetry, date, serviceSlug]);
 
   useEffect(() => {
     if (!selectedTime) {
@@ -509,13 +514,13 @@ export function BookingExperience({
   return (
     <main className="min-h-screen overflow-x-clip bg-[#111110] text-[#f7f4ed]">
       <header className="border-b border-white/10 bg-[#171716]">
-        <div className="mx-auto flex min-h-[76px] max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
+        <div className="mx-auto flex min-h-[68px] max-w-7xl items-center justify-between gap-3 px-3 py-3 sm:min-h-[76px] sm:gap-4 sm:px-6 lg:px-8">
           <Link href="/" aria-label="GROOMIX home">
-            <BrandLogo tone="light" className="h-[38px] w-[170px] sm:h-[44px] sm:w-[200px]" />
+            <BrandLogo tone="light" className="h-[34px] w-[150px] min-[390px]:h-[38px] min-[390px]:w-[170px] sm:h-[44px] sm:w-[200px]" />
           </Link>
           <Link
             href="/"
-            className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-sm border border-white/25 px-3 text-xs font-semibold text-white transition hover:border-[#c9a96e] hover:text-[#e1c98e] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c9a96e] sm:px-4"
+            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-sm border border-white/25 px-2 text-[11px] font-semibold text-white transition hover:border-[#c9a96e] hover:text-[#e1c98e] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c9a96e] sm:gap-2 sm:px-4 sm:text-xs"
           >
             <ArrowLeft size={16} /> <span className="hidden sm:inline">Back to home</span><span className="sm:hidden">Close</span>
           </Link>
@@ -525,7 +530,7 @@ export function BookingExperience({
       <div className="mx-auto max-w-7xl px-4 py-7 sm:px-6 sm:py-10 lg:px-8 lg:py-14">
         <div className="mx-auto max-w-3xl text-center">
           <p className="eyebrow">Your GROOMIX visit</p>
-          <h1 className="serif mt-3 text-4xl leading-tight text-white sm:text-5xl lg:text-6xl">Book your appointment.</h1>
+          <h1 className="serif mt-3 text-3xl leading-tight text-white min-[390px]:text-4xl sm:text-5xl lg:text-6xl">Book your appointment.</h1>
           <p className="mx-auto mt-3 max-w-xl text-sm leading-6 text-white/70 sm:text-base">
             Choose a service and an available time. The salon will confirm your request.
           </p>
@@ -561,7 +566,7 @@ export function BookingExperience({
                           setSelectedSlotValue("");
                           setIsCustomRequest(false);
                         }}
-                        className={`min-h-[112px] min-w-0 rounded-sm border p-4 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9b793e] ${
+                        className={`min-h-[112px] min-w-0 rounded-sm border p-3 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9b793e] sm:p-4 ${
                           selected
                             ? "border-[#9b793e] bg-[#efe6d3] ring-2 ring-[#c9a96e]/40"
                             : "border-[#d6d0c4] bg-white hover:border-[#ad905b]"
@@ -670,7 +675,24 @@ export function BookingExperience({
                 {availabilityBusy ? (
                   <p role="status" className="mt-3 flex items-center gap-2 text-sm text-[#625f58]"><LoaderCircle size={17} className="animate-spin" /> Checking live salon availability…</p>
                 ) : availabilityError ? (
-                  <p role="alert" className="mt-3 rounded-sm border border-red-300 bg-red-50 p-3 text-sm text-red-800">{availabilityError}</p>
+                  <div className="mt-3 rounded-sm border border-red-300 bg-red-50 p-4 text-sm text-red-800">
+                    <p role="alert">{availabilityError}</p>
+                    <button
+                      type="button"
+                      onClick={() => setAvailabilityRetry((attempt) => attempt + 1)}
+                      className="mt-3 inline-flex min-h-11 items-center justify-center gap-2 rounded-sm border border-[#9b793e] px-4 py-2 text-xs font-semibold text-[#302e29] hover:bg-[#f5f0e5]"
+                    >
+                      <RefreshCw size={14} /> Try checking again
+                    </button>
+                    <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1">
+                      <a href="tel:+919663427720" className="inline-flex min-h-11 items-center gap-2 text-xs font-medium text-[#302e29] underline underline-offset-4">
+                        <Phone size={14} /> Call the salon
+                      </a>
+                      <a href={salonWhatsAppHref} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 text-xs font-medium text-[#302e29] underline underline-offset-4">
+                        <MessageCircle size={14} /> WhatsApp the salon
+                      </a>
+                    </div>
+                  </div>
                 ) : date && isSalonDateClosed(date) ? (
                   <p className="mt-3 text-sm text-[#625f58]">Choose an open day to view available times.</p>
                 ) : slots.length ? (
@@ -715,7 +737,7 @@ export function BookingExperience({
                 </div>
               </div>
 
-              <div className="mt-5 grid gap-4 sm:grid-cols-2">
+              <div className="mt-5 grid min-w-0 gap-4 sm:grid-cols-2">
                 <label htmlFor="booking-name" className="block text-sm font-semibold text-[#302e29]">
                   Full name
                   <input

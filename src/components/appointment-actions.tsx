@@ -96,13 +96,13 @@ export function AppointmentActions({ id, status, startsAt, endsAt }: { id: strin
   const initialDate = dateFormatter.format(startsAtDate);
   const initialTime = timeFormatter.format(startsAtDate);
 
-  return <div className="min-w-[155px]">
+  return <div className="min-w-0">
     <div className="flex flex-wrap gap-2">
       {allowed.map((nextStatus) => <button
         key={nextStatus}
         disabled={busy}
         onClick={() => changeStatus(nextStatus)}
-        className={`rounded border px-2 py-1 text-[9px] uppercase tracking-wider transition disabled:opacity-50 ${nextStatus === "cancelled" || nextStatus === "rejected" ? "border-red-200 text-red-700 hover:bg-red-50" : "border-[#c6a66a]/60 text-[#705b36] hover:bg-[#f5f0e5]"}`}
+        className={`min-h-10 rounded border px-3 py-2 text-[9px] uppercase tracking-wider transition disabled:opacity-50 ${nextStatus === "cancelled" || nextStatus === "rejected" ? "border-red-200 text-red-700 hover:bg-red-50" : "border-[#c6a66a]/60 text-[#705b36] hover:bg-[#f5f0e5]"}`}
       >
         {busy ? <LoaderCircle size={11} className="animate-spin" /> : nextStatus === "confirmed" ? "Confirm" : nextStatus === "rejected" ? "Reject" : nextStatus === "completed" ? "Complete" : nextStatus}
       </button>)}
@@ -111,16 +111,16 @@ export function AppointmentActions({ id, status, startsAt, endsAt }: { id: strin
         type="button"
         disabled={busy}
         onClick={() => setRescheduling((value) => !value)}
-        className="inline-flex items-center gap-1 rounded border border-[#c6a66a]/60 px-2 py-1 text-[9px] uppercase tracking-wider text-[#705b36] disabled:opacity-50"
+        className="inline-flex min-h-10 items-center gap-1 rounded border border-[#c6a66a]/60 px-3 py-2 text-[9px] uppercase tracking-wider text-[#705b36] disabled:opacity-50"
       ><CalendarClock size={11} /> Reschedule</button>}
       {allowed.length === 0 && !["requested", "confirmed"].includes(status) && <span className="text-[9px] text-[#89877f]">No actions</span>}
     </div>
-    {rescheduling && <form onSubmit={reschedule} className="mt-2 space-y-2 border border-black/10 bg-white p-2">
+    {rescheduling && <form onSubmit={reschedule} className="mt-2 min-w-0 space-y-2 border border-black/10 bg-white p-3">
       <label className="block text-[8px] uppercase tracking-wider text-[#77746c]">New date
-        <input required type="date" name="date" min={minimumDate} max={maximumDate} defaultValue={initialDate} className="mt-1 block w-full border border-black/15 px-2 py-1 text-[10px] normal-case tracking-normal" />
+        <input required type="date" name="date" min={minimumDate} max={maximumDate} defaultValue={initialDate} className="mt-1 block min-h-11 w-full min-w-0 border border-black/15 px-2 py-2 text-[10px] normal-case tracking-normal" />
       </label>
       <label className="block text-[8px] uppercase tracking-wider text-[#77746c]">New start time
-        <input required type="time" name="time" min="06:00" max="20:59" step={1800} defaultValue={initialTime} className="mt-1 block w-full border border-black/15 px-2 py-1 text-[10px] normal-case tracking-normal" />
+        <input required type="time" name="time" min="06:00" max="20:59" step={1800} defaultValue={initialTime} className="mt-1 block min-h-11 w-full min-w-0 border border-black/15 px-2 py-2 text-[10px] normal-case tracking-normal" />
       </label>
       <div className="flex gap-2">
         <button disabled={busy} className="bg-[#191917] px-2 py-1 text-[8px] uppercase tracking-wider text-white disabled:opacity-50">{busy ? "Saving…" : "Save time"}</button>

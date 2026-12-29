@@ -200,17 +200,17 @@ export function AdminManagement({
     }
   }
 
-  return <section className="mt-8 grid gap-6 xl:grid-cols-2">
-    {canManageServices && <article className="border border-black/10 bg-white">
+  return <section className="mt-8 grid min-w-0 gap-6 xl:grid-cols-2">
+    {canManageServices && <article className="min-w-0 border border-black/10 bg-white">
       <div className="flex items-center justify-between border-b border-black/10 p-5"><div><p className="eyebrow">Admin controls</p><h2 className="serif mt-2 text-2xl">Services & pricing</h2></div><span className="text-[9px] text-[#77746c]">{services.length} services</span></div>
-      <div className="max-h-[520px] space-y-3 overflow-y-auto p-5">
-        {services.map((item) => <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 border border-black/5 p-3">
-          <div><p className="text-xs font-medium">{item.name} <span className="text-[9px] text-[#89877f]">· {item.category}</span></p><p className="mt-1 text-[10px] text-[#77746c]">{item.price_approved ? `₹${(item.price_paise / 100).toFixed(2)}` : "Price awaiting approval"} · {item.duration_minutes} min · {item.active ? "Active" : "Inactive"}</p></div>
-          <button type="button" onClick={() => setEditing(item)} className="border border-[#c9a96e]/50 px-3 py-2 text-[9px] uppercase tracking-wider text-[#705b36]">Edit</button>
+      <div className="max-h-[520px] space-y-3 overflow-y-auto p-4 sm:p-5">
+        {services.map((item) => <div key={item.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 border border-black/5 p-3">
+          <div className="min-w-0"><p className="break-words text-xs font-medium">{item.name} <span className="text-[9px] text-[#89877f]">· {item.category}</span></p><p className="mt-1 break-words text-[10px] text-[#77746c]">{item.price_approved ? `₹${(item.price_paise / 100).toFixed(2)}` : "Price awaiting approval"} · {item.duration_minutes} min · {item.active ? "Active" : "Inactive"}</p></div>
+          <button type="button" onClick={() => setEditing(item)} className="min-h-11 shrink-0 border border-[#c9a96e]/50 px-4 py-2 text-[9px] uppercase tracking-wider text-[#705b36]">Edit</button>
         </div>)}
         {services.length === 0 && <p className="text-xs text-[#77746c]">No services returned. Check the latest migration and owner/admin access.</p>}
       </div>
-      <form key={editing?.id ?? "new"} className="space-y-3 border-t border-black/10 p-5" onSubmit={saveService}>
+      <form key={editing?.id ?? "new"} className="min-w-0 space-y-3 border-t border-black/10 p-4 sm:p-5" onSubmit={saveService}>
         <h3 className="serif text-xl">{editing ? `Edit ${editing.name}` : "Add a service"}</h3>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="text-[9px] uppercase tracking-wider">Service name<input required name="name" defaultValue={editing?.name ?? ""} className="mt-1 block w-full border border-black/15 px-3 py-2 text-sm normal-case tracking-normal" /></label>
@@ -227,7 +227,7 @@ export function AdminManagement({
       </form>
     </article>}
 
-    {canReviewCustomRequests && <article className="border border-black/10 bg-white xl:col-span-2">
+    {canReviewCustomRequests && <article className="min-w-0 border border-black/10 bg-white xl:col-span-2">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/10 p-5">
         <div><p className="eyebrow">Owner review</p><h2 className="serif mt-2 text-2xl">Custom service requests</h2></div>
         <span className="text-[9px] text-[#77746c]">{customRequests.filter((item) => item.status === "pending").length} awaiting review</span>

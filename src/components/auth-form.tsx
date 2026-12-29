@@ -91,11 +91,11 @@ export function AuthForm({
     ? `${authSwitchPath}?${new URLSearchParams({ next: safeNextPath })}`
     : authSwitchPath;
 
-  return <main className="flex min-h-screen items-center justify-center bg-[#f3f1ec] px-5 py-12 text-[#191917]">
-    <section className="w-full max-w-[440px] border border-black/10 bg-white p-7 sm:p-10">
-      <BrandLogo tone="light" className="h-[50px] w-[232px]" />
+  return <main className="flex min-h-screen items-center justify-center bg-[#f3f1ec] px-4 py-8 text-[#191917] sm:px-5 sm:py-12">
+    <section className="w-full max-w-[440px] min-w-0 border border-black/10 bg-white p-5 sm:p-10">
+      <BrandLogo tone="light" className="h-[44px] w-[205px] max-w-full sm:h-[50px] sm:w-[232px]" />
       <p className="eyebrow mt-10">{isAdmin ? "Salon desk · secure access" : "Your visits, your way"}</p>
-      <h1 className="serif mt-3 text-4xl">{heading}</h1>
+      <h1 className="serif mt-3 break-words text-3xl sm:text-4xl">{heading}</h1>
       <p className="mt-3 text-sm leading-6 text-[#79776f]">
         {isAdmin
           ? "Sign in with the email address attached to your provisioned staff account."
@@ -137,7 +137,7 @@ export function AuthForm({
           ? <>Already have an account? <Link href={authSwitchHref} className="underline underline-offset-2">Sign in</Link></>
           : <>New here? <Link href={authSwitchHref} className="underline underline-offset-2">Create a customer account</Link></>}
       </div>
-      <Link href="/" className="mt-5 inline-flex items-center gap-2 text-[9px] uppercase tracking-widest text-[#987844]"><ArrowLeft size={12} /> Back to the salon</Link>
+      <Link href="/" className="mt-5 inline-flex min-h-11 items-center gap-2 text-[9px] uppercase tracking-widest text-[#987844]"><ArrowLeft size={12} /> Back to the salon</Link>
     </section>
   </main>;
 }
