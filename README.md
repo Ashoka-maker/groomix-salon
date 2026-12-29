@@ -48,6 +48,7 @@ This repository has **not** been tested against your Supabase project. Live feat
    - `supabase/migrations/202612240002_login_free_booking_and_guest_contacts.sql`
    - `supabase/migrations/202612240003_booking_request_idempotency.sql`
    - `supabase/migrations/202612290001_guest_custom_service_requests.sql`
+   - `supabase/migrations/202612290002_scope_custom_request_customer_policy.sql`
 
    Never replay or replace an applied migration. Migration `202612240001` idempotently adds the new introductory services only when neither their name nor slug already exists, and creates the customer custom-request and owner-review workflow. It does not update existing service rows. Apply and test pending migrations in a staging project first.
 4. Migration `202612120001_hours_services_feedback.sql` adds service categories and owner price approval, and enables private customer feedback, moderation, review display and cancellation. It marks existing service prices unapproved. Sign in as owner/admin, review the service menu, and explicitly approve and activate services before online booking is available.
