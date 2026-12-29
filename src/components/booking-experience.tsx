@@ -2,7 +2,6 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, Check, Clock3, LoaderCircle, MapPin, ShieldCheck } from "lucide-react";
 import { BrandLogo } from "@/components/brand-logo";
 import { getSalonDate, isSalonDateClosed, isWithinSalonHours } from "@/lib/salon-hours";
@@ -124,17 +123,14 @@ export function BookingExperience({
   initialDate,
   initialTime,
   initialCustomRequest,
-  isAuthenticatedCustomer,
-  customerEmail
+  isAuthenticatedCustomer
 }: {
   initialServiceSlug: string;
   initialDate: string;
   initialTime: string;
   initialCustomRequest: boolean;
   isAuthenticatedCustomer: boolean;
-  customerEmail: string | null;
 }) {
-  const router = useRouter();
   const [services, setServices] = useState<SalonService[]>([]);
   const [servicesBusy, setServicesBusy] = useState(true);
   const [servicesError, setServicesError] = useState("");
@@ -145,6 +141,7 @@ export function BookingExperience({
   const [customRequestBusy, setCustomRequestBusy] = useState(false);
   const [customRequestError, setCustomRequestError] = useState("");
   const [customRequestNotice, setCustomRequestNotice] = useState("");
+  const [customRequestWhatsAppHref, setCustomRequestWhatsAppHref] = useState("");
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [date, setDate] = useState(initialDate);
@@ -286,46 +283,17 @@ export function BookingExperience({
     setSelectedSlotValue(matchingSlot ?? "");
   }, [selectedTime, slots]);
 
-  function currentDraft(): BookingDraft {
-    return {
-      fullName,
-      phone,
-      serviceSlug,
-      date,
-      time: selectedTime,
-      contactConsent,
-      customRequest: isCustomRequest,
-      customServiceName,
-      customRequirements
-    };
-  }
-
-  function continueToSignIn() {
-    setDraftError("");
-    try {
-      sessionStorage.setItem(draftStorageKey, JSON.stringify(currentDraft()));
-    } catch {
-      setDraftError("Your browser could not save this booking for sign-in. Check storage settings and try again.");
-      return;
-    }
-
-    const bookingParams = new URLSearchParams();
-    if (serviceSlug) bookingParams.set("service", serviceSlug);
-    if (date) bookingParams.set("date", date);
-    if (selectedTime) bookingParams.set("time", selectedTime);
-    if (isCustomRequest) bookingParams.set("custom", "1");
-    const returnPath = bookingParams.size ? `/book?${bookingParams}` : "/book";
-    router.push(`/login?next=${encodeURIComponent(returnPath)}`);
-  }
 
   async function submitCustomRequest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setCustomRequestError("");
     setCustomRequestNotice("");
-    if (!isAuthenticatedCustomer) {
-      continueToSignIn();
+    setCustomRequestWhatsAppHref("");
+    if (!/^[6-9][0-9]{9}$/.test(phone.trim())) {
+      setCustomRequestError("Enter a valid 10-digit Indian mobile number.");
       return;
     }
+    const whatsappWindow = window.open("about:blank", "_blank");
     setCustomRequestBusy(true);
     try {
       const response = await fetch("/api/customer/custom-service-requests", {
@@ -343,13 +311,48 @@ export function BookingExperience({
       if (result.status !== "pending" || typeof result.requestId !== "string") {
         throw new Error("The salon did not confirm that your custom request was recorded.");
       }
-      setCustomRequestNotice(result.message);
+      const message = [
+        "✨ *GROOMIX – MEN'S GROOMING STUDIO* ✨",
+        "",
+        "Hello! 👋",
+        "",
+        "I would like to request a custom grooming service.",
+        "",
+        "━━━━━━━━━━━━━━━━━━",
+        "📋 *CUSTOM SERVICE REQUEST*",
+        "━━━━━━━━━━━━━━━━━━",
+        "",
+        `👤 *Customer:* ${fullName.trim()}`,
+        `📱 *Mobile:* +91 ${phone.trim()}`,
+        "",
+        `✂️ *Requested service:* ${customServiceName.trim()}`,
+        `📝 *Requirements:* ${customRequirements.trim()}`,
+        "",
+        `🔖 *Request Reference:* ${result.requestId}`,
+        "",
+        "📌 This request is pending owner review. It is not an appointment, and no price or duration has been set.",
+        "Please review the request and contact me to discuss approval.",
+        "",
+        "*GROOMIX – Look Sharp. Feel Confident.*"
+      ].join("\n");
+      const whatsappHref = `https://wa.me/919663427720?${new URLSearchParams({ text: message })}`;
+      setCustomRequestWhatsAppHref(whatsappHref);
+      setCustomRequestNotice(`${result.message} Request reference: ${result.requestId}.`);
+      if (whatsappWindow) {
+        try {
+          whatsappWindow.opener = null;
+          whatsappWindow.location.href = whatsappHref;
+        } catch {
+          whatsappWindow.close();
+        }
+      }
       try {
         sessionStorage.removeItem(draftStorageKey);
       } catch {
         setCustomRequestNotice(`${result.message} Its temporary draft could not be cleared from this browser.`);
       }
     } catch (error) {
+      whatsappWindow?.close();
       setCustomRequestError(error instanceof Error ? error.message : "Your custom service request could not be sent.");
     } finally {
       setCustomRequestBusy(false);
@@ -587,6 +590,7 @@ export function BookingExperience({
                   setIsCustomRequest((current) => !current);
                   setCustomRequestError("");
                   setCustomRequestNotice("");
+                  setCustomRequestWhatsAppHref("");
                 }}
                 className={`mt-4 min-h-11 w-full rounded-sm border px-4 py-3 text-left text-sm font-semibold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9b793e] ${
                   isCustomRequest ? "border-[#9b793e] bg-[#efe6d3] text-[#302e29]" : "border-dashed border-[#ad905b] bg-white text-[#705b36] hover:bg-[#f8f4eb]"
@@ -616,21 +620,15 @@ export function BookingExperience({
                 </label>
                 <label htmlFor="custom-contact-phone" className="block text-sm font-semibold text-[#302e29]">
                   Mobile number
-                  <input id="custom-contact-phone" type="tel" inputMode="numeric" pattern="[6-9][0-9]{9}" maxLength={10} value={phone} onChange={(event) => setPhone(event.target.value.replace(/\D/g, "").slice(0, 10))} placeholder="10-digit Indian mobile" className={inputClassName} />
+                  <input id="custom-contact-phone" type="tel" required inputMode="numeric" pattern="[6-9][0-9]{9}" autoComplete="tel" value={phone} onChange={(event) => setPhone(normalizeIndianPhone(event.target.value))} placeholder="10-digit Indian mobile" className={inputClassName} />
                 </label>
               </div>
-              {isAuthenticatedCustomer && customerEmail ? (
-                <p className="break-all rounded-sm border border-[#d6d0c4] bg-white px-4 py-3 text-sm text-[#302e29]">Verified contact email: <strong>{customerEmail}</strong></p>
-              ) : (
-                <div className="rounded-sm border border-[#c9a96e] bg-[#f2ead9] p-4">
-                  <p className="font-semibold text-[#302e29]">Sign in with a verified customer account to send this request.</p>
-                  <button type="button" onClick={continueToSignIn} className="mt-3 inline-flex min-h-11 items-center justify-center gap-2 rounded-sm bg-[#191917] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#35332e]">
-                    Sign in to continue <ArrowRight size={16} />
-                  </button>
-                </div>
-              )}
+              <p className="rounded-sm border border-[#d6d0c4] bg-white px-4 py-3 text-sm leading-5 text-[#302e29]">No sign-in, registration, email or OTP is required. The owner will review your request before discussing a price, duration or appointment.</p>
               {customRequestError && <p role="alert" className="rounded-sm border border-red-300 bg-red-50 p-3 text-sm text-red-800">{customRequestError}</p>}
-              {customRequestNotice && <p role="status" className="rounded-sm border border-green-300 bg-green-50 p-3 text-sm leading-5 text-green-900">{customRequestNotice} The request is not an appointment and has no price or duration until approved.</p>}
+              {customRequestNotice && <>
+                <p role="status" className="rounded-sm border border-green-300 bg-green-50 p-3 text-sm leading-5 text-green-900">{customRequestNotice} The request is not an appointment and has no price or duration until approved. Send the WhatsApp message yourself to notify the salon.</p>
+                {customRequestWhatsAppHref && <a href={customRequestWhatsAppHref} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 w-full items-center justify-center rounded-sm bg-[#168b57] px-4 py-3 text-sm font-semibold text-white hover:bg-[#117548]">Open WhatsApp and press Send</a>}
+              </>}
               <button type="submit" disabled={customRequestBusy || Boolean(customRequestNotice)} className="flex min-h-14 w-full items-center justify-center gap-3 rounded-sm bg-[#c9a96e] px-5 py-4 text-sm font-bold uppercase tracking-[.12em] text-[#171613] transition hover:bg-[#e1c98e] disabled:cursor-not-allowed disabled:opacity-60">
                 {customRequestBusy ? <><LoaderCircle size={18} className="animate-spin" /> Sending request…</> : <>Send for owner review <ArrowRight size={18} /></>}
               </button>
@@ -815,7 +813,8 @@ export function BookingExperience({
               <section aria-live="polite" className="rounded-sm border border-green-300 bg-green-50 p-5 text-[#173b25] sm:p-6">
                 <Check size={24} className="text-green-700" />
                 <h2 className="serif mt-3 text-2xl">Request sent for review.</h2>
-                <p className="mt-2 text-sm leading-5">The salon owner will review your request and contact you using your verified email. No appointment was created, and no price or duration has been set.</p>
+                <p className="mt-2 text-sm leading-5">Your request is saved and pending owner review. No appointment was created, and no price or duration has been set. You must send the WhatsApp message yourself to notify the salon.</p>
+                {customRequestWhatsAppHref && <a href={customRequestWhatsAppHref} target="_blank" rel="noopener noreferrer" className="mt-4 inline-flex min-h-11 w-full items-center justify-center rounded-sm bg-[#168b57] px-4 py-3 text-sm font-semibold text-white hover:bg-[#117548]">Open WhatsApp and press Send</a>}
               </section>
             ) : confirmation ? (
               <section aria-live="polite" className="rounded-sm border border-green-300 bg-green-50 p-5 text-[#173b25] sm:p-6">

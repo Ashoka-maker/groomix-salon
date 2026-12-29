@@ -47,6 +47,7 @@ This repository has **not** been tested against your Supabase project. Live feat
    - `supabase/migrations/202612240001_custom_service_requests_and_service_menu.sql`
    - `supabase/migrations/202612240002_login_free_booking_and_guest_contacts.sql`
    - `supabase/migrations/202612240003_booking_request_idempotency.sql`
+   - `supabase/migrations/202612290001_guest_custom_service_requests.sql`
 
    Never replay or replace an applied migration. Migration `202612240001` idempotently adds the new introductory services only when neither their name nor slug already exists, and creates the customer custom-request and owner-review workflow. It does not update existing service rows. Apply and test pending migrations in a staging project first.
 4. Migration `202612120001_hours_services_feedback.sql` adds service categories and owner price approval, and enables private customer feedback, moderation, review display and cancellation. It marks existing service prices unapproved. Sign in as owner/admin, review the service menu, and explicitly approve and activate services before online booking is available.
@@ -76,7 +77,7 @@ Staff must have a verified email identity to use the admin dashboard. Provision 
 - Customer feedback is submitted only against the signed-in customer’s completed appointment. Duplicate submissions are blocked by the database unique constraint; feedback remains private until staff approve it. Public average ratings include approved completed-appointment feedback only.
 - Online booking enforces Wednesday through Monday, 6:00 AM–9:00 PM Asia/Kolkata, in the UI, API and database. Tuesdays are closed; the service must finish before closing.
 - Service categories and prices are managed in the owner/admin dashboard. New prices require explicit approval before a service is publicly listed or bookable.
-- Customers can submit custom service requests separately from appointment booking. Owners/admins must review the request and set an approved price and duration; approval does not create or confirm an appointment.
+- Customers can submit custom service requests separately from appointment booking without signing in. Guest requests contain a name and mobile number, are visible to authorized salon staff only, and remain pending until an owner/admin reviews them and sets an approved price and duration; approval does not create or confirm an appointment. After saving, the site can open a prefilled WhatsApp message, but the customer must press Send.
 - The admin page requires an authenticated `owner`, `admin`, or `receptionist` profile. It reads today’s appointments and paid invoices. Confirm/reject/cancel/reschedule/complete is checked by database role-guarded functions and written to `audit_logs`.
 - No success message is shown for an appointment unless the API returns a saved appointment ID.
 

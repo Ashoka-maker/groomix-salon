@@ -22,7 +22,6 @@ export default async function BookingPage({
   const initialCustomRequest = firstQueryValue(params.custom) === "1";
   const supabase = await createSupabaseServerClient();
   let isAuthenticatedCustomer = false;
-  let customerEmail: string | null = null;
 
   if (supabase) {
     const { data: { user }, error: authError } = await supabase.auth.getUser();
@@ -38,7 +37,6 @@ export default async function BookingPage({
         console.error("Could not verify booking page customer profile:", profileError.code, profileError.message);
       } else if (profile?.active && profile.role === "customer") {
         isAuthenticatedCustomer = true;
-        customerEmail = user.email;
       }
     }
   }
@@ -50,7 +48,6 @@ export default async function BookingPage({
       initialTime={initialTime}
       initialCustomRequest={initialCustomRequest}
       isAuthenticatedCustomer={isAuthenticatedCustomer}
-      customerEmail={customerEmail}
     />
   );
 }

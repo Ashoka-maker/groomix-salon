@@ -1,12 +1,15 @@
 import { NextResponse } from "next/server";
+import { randomUUID } from "node:crypto";
+import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
+import { getSupabaseConfig } from "@/lib/supabase/config";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 const requestSchema = z.object({
   serviceName: z.string().trim().min(2).max(120),
   requirements: z.string().trim().min(10).max(2000),
   contactName: z.string().trim().min(2).max(120),
-  contactPhone: z.union([z.string().regex(/^[6-9][0-9]{9}$/), z.literal("")])
+  contactPhone: z.string().regex(/^[6-9][0-9]{9}$/)
 });
 
 export async function POST(request: Request) {
@@ -25,57 +28,95 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Enter the service name, at least 10 characters of requirements, and valid contact details." }, { status: 400 });
   }
 
-  const supabase = await createSupabaseServerClient();
-  if (!supabase) {
+  const config = getSupabaseConfig();
+  if (!config) {
     return NextResponse.json({ error: "Custom service requests are unavailable until Supabase is configured." }, { status: 503 });
   }
-  const { data: { user }, error: authError } = await supabase.auth.getUser();
-  if (authError || !user) {
-    return NextResponse.json({ error: "Sign in with your customer account before requesting a custom service." }, { status: 401 });
-  }
-  if (!user.email || !user.email_confirmed_at) {
-    return NextResponse.json({ error: "Verify your email address before sending a custom service request." }, { status: 403 });
+
+  const guestClient = createClient(config.url, config.anonKey, {
+    auth: { persistSession: false, autoRefreshToken: false }
+  });
+  let submissionClient = guestClient;
+  let customerId: string | null = null;
+  let contactEmail: string | null = null;
+
+  try {
+    const serverSupabase = await createSupabaseServerClient();
+    if (serverSupabase) {
+      const { data: { user }, error: authError } = await serverSupabase.auth.getUser();
+      if (authError) {
+        console.warn("Optional custom request session is invalid; continuing as a guest.");
+      } else if (user?.email && user.email_confirmed_at) {
+        const { data: profile, error: profileError } = await serverSupabase
+          .from("profiles")
+          .select("role, active")
+          .eq("id", user.id)
+          .maybeSingle();
+        if (profileError) {
+          console.warn("Could not verify optional custom request customer; continuing as a guest:", profileError.code);
+        } else if (profile?.active && profile.role === "customer") {
+          submissionClient = serverSupabase;
+          customerId = user.id;
+          contactEmail = user.email.trim().toLowerCase();
+        }
+      }
+    }
+  } catch (error) {
+    console.warn(
+      "Could not inspect optional custom request session; continuing as a guest.",
+      error instanceof Error ? error.name : "Unknown session error"
+    );
   }
 
-  const { data: profile, error: profileError } = await supabase
-    .from("profiles")
-    .select("role, active")
-    .eq("id", user.id)
-    .maybeSingle();
-  if (profileError) {
-    console.error("Could not verify custom service customer:", profileError.code, profileError.message);
-    return NextResponse.json({ error: "Your customer account could not be verified. Please try again." }, { status: 503 });
-  }
-  if (!profile?.active || profile.role !== "customer") {
-    return NextResponse.json({ error: "Only an active customer account can request a custom service." }, { status: 403 });
+  let requestId = "";
+  let saveError: { code: string; message: string } | null = null;
+  if (customerId) {
+    const { data, error } = await submissionClient
+      .from("custom_service_requests")
+      .insert({
+        customer_id: customerId,
+        service_name: parsed.data.serviceName,
+        requirements: parsed.data.requirements,
+        contact_name: parsed.data.contactName,
+        contact_phone: parsed.data.contactPhone,
+        contact_email: contactEmail
+      })
+      .select("id")
+      .single();
+    saveError = error;
+    if (data) requestId = data.id;
+  } else {
+    const guestRequestId = randomUUID();
+    const { error } = await guestClient
+      .from("custom_service_requests")
+      .insert({
+        id: guestRequestId,
+        service_name: parsed.data.serviceName,
+        requirements: parsed.data.requirements,
+        contact_name: parsed.data.contactName,
+        contact_phone: parsed.data.contactPhone
+      });
+    saveError = error;
+    if (!error) requestId = guestRequestId;
   }
 
-  const { data, error } = await supabase
-    .from("custom_service_requests")
-    .insert({
-      customer_id: user.id,
-      service_name: parsed.data.serviceName,
-      requirements: parsed.data.requirements,
-      contact_name: parsed.data.contactName,
-      contact_phone: parsed.data.contactPhone || null,
-      contact_email: user.email.trim().toLowerCase()
-    })
-    .select("id")
-    .single();
-
-  if (error) {
-    console.error("Could not save custom service request:", error.code, error.message);
-    const missingSchema = error.code === "PGRST205" || error.code === "42P01";
+  if (saveError) {
+    console.error("Could not save custom service request:", saveError.code, saveError.message);
+    const missingSchema = saveError.code === "PGRST205" || saveError.code === "42P01";
     return NextResponse.json(
       { error: missingSchema
         ? "Custom service requests are not ready yet. Apply the latest Supabase migration and try again."
         : "Your custom service request could not be saved. Please try again." },
-      { status: missingSchema ? 503 : 400 }
+      { status: missingSchema || saveError.code === "42501" ? 503 : 400 }
     );
+  }
+  if (!requestId) {
+    console.error("Custom service request insert completed without returning or assigning a request reference.");
+    return NextResponse.json({ error: "The request could not be verified as saved. Please contact the salon before retrying." }, { status: 503 });
   }
 
   return NextResponse.json({
-    requestId: data.id,
+    requestId,
     status: "pending",
     message: "Your request has been sent to the salon owner for review. No appointment has been booked."
   }, { status: 201 });

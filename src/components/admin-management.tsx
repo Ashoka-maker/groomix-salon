@@ -36,7 +36,7 @@ type CustomServiceRequest = {
   requirements: string;
   contact_name: string;
   contact_phone: string | null;
-  contact_email: string;
+  contact_email: string | null;
   status: "pending" | "approved" | "rejected";
   approved_price_paise: number | null;
   approved_duration_minutes: number | null;
@@ -239,7 +239,7 @@ export function AdminManagement({
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="min-w-0">
                 <h3 className="font-semibold">{item.service_name} <span className="ml-2 text-[9px] font-normal uppercase tracking-wider text-[#77746c]">{item.status}</span></h3>
-                <p className="mt-1 break-all text-xs text-[#625f58]">{item.contact_name} · {item.contact_email}{item.contact_phone ? ` · +91 ${item.contact_phone}` : ""}</p>
+                <p className="mt-1 break-all text-xs text-[#625f58]">{item.contact_name}{item.contact_email ? ` · ${item.contact_email}` : " · Guest request"}{item.contact_phone ? ` · +91 ${item.contact_phone}` : ""}</p>
                 <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-[#302e29]">{item.requirements}</p>
                 <p className="mt-2 text-[9px] text-[#89877f]">Received {new Date(item.created_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}</p>
               </div>
